@@ -1,11 +1,9 @@
 //! The memory card under the menu bar.
-use crate::{gfx::*, ram::{size, Use}, startup::{Entry, LIMIT}};
+use crate::{card::{Card, M, W}, gfx::*, ram::{size, Use}, startup::{Entry, LIMIT}};
 use std::{collections::HashMap, rc::Rc};
-use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::HWND};
+use windows::{core::*, Win32::Foundation::HWND};
 
-pub const W: f32 = 340.0;
 pub const H: f32 = 508.0;
-const M: f32 = 14.0;
 const X: f32 = 20.0;
 const IN: f32 = W - 2.0 * X;
 const ROWS: f32 = 196.0;
@@ -22,30 +20,14 @@ pub enum Act { Clean, Deep, Auto, Less, More, Row(usize), Close(usize), Page(boo
 
 pub struct View<'a> { pub split: (f32, f32, f32), pub hist: &'a [f32], pub auto: bool, pub limit: u32, pub cleaning: bool, pub note: (&'a str, &'a str), pub starts: &'a [Entry], pub lean: bool, pub lean_note: (&'a str, &'a str), pub keep: &'a [String], pub imgs: &'a HashMap<String, Rc<Image>> }
 
-pub struct Panel { pub h: HWND, _t: DesktopWindowTarget, body: ContainerVisual, sf: CompositionDrawingSurface, t: f32, pub closing: bool, pub over: Option<Act>, pub top: Vec<Use>, pub starts: bool, pub scroll: usize, shown: Option<(f32, f32)>, to: (f32, f32), since: f32 }
+pub struct Panel { pub card: Card, pub over: Option<Act>, pub top: Vec<Use>, pub starts: bool, pub scroll: usize, shown: Option<(f32, f32)>, to: (f32, f32), since: f32 }
 
 /// Memory figures wobble every second. Only a change worth seeing glides; redrawing the card for each wobble cost a whole CPU core.
 fn glides(a: (f32, f32), b: (f32, f32)) -> bool { (a.0 - b.0).abs() + (a.1 - b.1).abs() > 0.25 }
 
 impl Panel {
-    pub fn size() -> (f32, f32) { (W + 2.0 * M, H + 2.0 * M) }
-    pub fn new(g: &Gfx, h: HWND) -> Result<Panel> {
-        let (t, root) = g.target(h)?;
-        let body = g.comp.CreateContainerVisual()?;
-        let (glass, _) = g.glass(W, H, 18.0)?;
-        glass.SetOffset(v3(M, M))?;
-        let frame = g.frame(18.0, M, [0.07, 0.07, 0.10, 0.80])?;
-        frame.SetSize(v2(W + 2.0 * M, H + 2.0 * M))?;
-        let sf = g.surface(W, H, 1.0, |_| {})?;
-        let v = g.comp.CreateSpriteVisual()?;
-        v.SetSize(v2(W, H))?;
-        v.SetOffset(v3(M, M))?;
-        v.SetBrush(&g.comp.CreateSurfaceBrushWithSurface(&sf)?)?;
-        for x in [&glass, &frame, &v] { body.Children()?.InsertAtTop(x)?; }
-        body.SetCenterPoint(v3(W / 2.0, 0.0))?;
-        body.SetOpacity(0.0)?;
-        root.Children()?.InsertAtTop(&body)?;
-        Ok(Panel { h, _t: t, body, sf, t: 0.0, closing: false, over: None, top: vec![], starts: false, scroll: 0, shown: None, to: (0.0, 0.0), since: 0.0 })
+    pub fn new(g: &Gfx, h: HWND, x: f32) -> Result<Panel> {
+        Ok(Panel { card: Card::new(g, h, H, x)?, over: None, top: vec![], starts: false, scroll: 0, shown: None, to: (0.0, 0.0), since: 0.0 })
     }
 
     pub fn hit(starts: bool, x: f32, y: f32) -> Option<Act> {
@@ -69,16 +51,7 @@ impl Panel {
 
     /// None once it has closed; Some((moving, needs drawing)) before.
     pub fn step(&mut self, dt: f32) -> Option<(bool, bool)> {
-        let to = if self.closing { 0.0 } else { 1.0 };
-        let mut moving = false;
-        if self.t != to {
-            self.t = to + (self.t - to) * (-18.0 * dt).exp();
-            if (self.t - to).abs() < 0.004 { self.t = to; }
-            let k = 0.94 + 0.06 * self.t;
-            let _ = self.body.SetScale(windows_numerics::Vector3 { x: k, y: k, z: 1.0 });
-            let _ = self.body.SetOpacity(self.t);
-            moving = true;
-        } else if self.closing { return None; }
+        let mut moving = self.card.slide(dt)?;
         let mut draw = false;
         if let Some(s) = &mut self.shown { if *s != self.to {
             let f = (-7.0 * dt).exp();
@@ -101,7 +74,7 @@ impl Panel {
         let (used, cached) = *s;
         let pct = used / total;
         let hue = if pct > 0.88 { [1.0, 0.48, 0.38, 1.0] } else if pct > 0.75 { [1.0, 0.74, 0.35, 1.0] } else { [0.32, 0.82, 0.56, 1.0] };
-        let _ = g.redraw(&self.sf, g.s, |c| {
+        let _ = g.redraw(&self.card.sf, g.s, |c| {
             c.fill(X, 13.0, 184.0, 26.0, 9.0, white(0.09));
             c.fill(X + if self.starts { 92.0 } else { 0.0 } + 2.0, 15.0, 88.0, 22.0, 7.5, white(0.2));
             for (n, t) in ["Bộ nhớ", "Tự chạy"].iter().enumerate() {

@@ -1,12 +1,14 @@
 # Lumen
 
-Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 700 KB, không cần cài thêm gì.
+Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 750 KB, không cần cài thêm gì.
 
 ## Có gì bên trong
 
 - **Dock**: phóng to icon theo chuột, kéo thả để sắp xếp, tự ẩn khi làm việc và hiện lại khi đưa chuột xuống đáy màn hình.
 - **Hiệu ứng thu nhỏ**: cửa sổ bay vào icon của nó trên dock.
 - **Thanh menu**: tên app đang mở, RAM, CPU, âm lượng, mạng, pin, giờ.
+- **Control Center**: Wi-Fi, Bluetooth, nền tối, nhạc đang phát, độ sáng, âm lượng và pin trong một bảng.
+- **Lịch**: bấm vào giờ để xem lịch tháng kèm ngày âm và ngày lễ Việt Nam.
 - **Launchpad**: mọi app trong một lưới, gõ để tìm, không cần dấu ("cai dat" ra "Cài đặt").
 - **Bộ nhớ**: xem app nào ngốn RAM, dọn bằng một nút hoặc tự dọn khi vượt ngưỡng. Lần tự dọn nào ít hiệu quả thì lần sau tự giãn ra.
 - **Tự chạy**: danh sách app mở cùng Windows, gạt để tắt. App 7 ngày không dùng được tự tắt khỏi danh sách này và chỉ chạy khi bạn mở.
@@ -46,6 +48,8 @@ cargo build --release
 | `main.rs` | vòng lặp chính, sự kiện, menu |
 | `gfx.rs` | vẽ bằng Windows.UI.Composition và Direct2D |
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
+| `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
+| `device.rs` | Wi-Fi, Bluetooth, độ sáng, nền tối, nhạc |
 | `genie.rs` | hiệu ứng thu nhỏ cửa sổ |
 | `ram.rs` | đo và dọn bộ nhớ |
 | `startup.rs` | app tự chạy và theo dõi app ít dùng |

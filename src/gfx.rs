@@ -183,14 +183,23 @@ impl Cv<'_> {
         }
     }
     pub fn image(&self, im: &Image, x: f32, y: f32, w: f32, h: f32) {
+        unsafe { if let Some(b) = self.bitmap(im) { self.dc.DrawBitmap(&b, Some(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None); } }
+    }
+    pub fn round_image(&self, im: &Image, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        unsafe {
+            let Some(b) = self.bitmap(im) else { return };
+            let Ok(q) = self.dc.CreateBitmapBrush(&b, None, None) else { return };
+            q.SetTransform(&Matrix3x2 { m11: w / im.w as f32, m12: 0.0, m21: 0.0, m22: h / im.h as f32, m31: x, m32: y });
+            self.dc.FillRoundedRectangle(&Self::rr(x, y, w, h, r), &q);
+        }
+    }
+    fn bitmap(&self, im: &Image) -> Option<ID2D1Bitmap1> {
         unsafe {
             let p = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
                 dpiX: 96.0, dpiY: 96.0, ..Default::default()
             };
-            if let Ok(b) = self.dc.CreateBitmap(D2D_SIZE_U { width: im.w, height: im.h }, Some(im.px.as_ptr() as _), im.w * 4, &p) {
-                self.dc.DrawBitmap(&b, Some(&D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
-            }
+            self.dc.CreateBitmap(D2D_SIZE_U { width: im.w, height: im.h }, Some(im.px.as_ptr() as _), im.w * 4, &p).ok()
         }
     }
 }

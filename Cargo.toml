@@ -12,8 +12,8 @@ windows-numerics = "0.101"
 version = "0.101"
 features = [
   "Foundation", "Graphics", "Graphics_DirectX", "System", "UI", "UI_Composition", "UI_Composition_Desktop",
-  "Networking_Connectivity",
-  "Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D",
+  "Devices", "Devices_Radios", "Media", "Media_Control", "Networking_Connectivity", "Storage", "Storage_Streams",
+  "Win32_Devices", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_IO", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints",
   "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx", "Win32_Storage_EnhancedStorage",

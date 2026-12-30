@@ -364,10 +364,24 @@ pub fn battery() -> Option<(u8, bool)> {
     (s.BatteryLifePercent <= 100 && s.BatteryFlag & 128 == 0).then_some((s.BatteryLifePercent, s.ACLineStatus == 1))
 }
 
+/// Minutes left on battery, once Windows has an estimate.
+pub fn battery_minutes() -> Option<u32> {
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s).ok()?; }
+    (s.BatteryLifeTime != u32::MAX && s.ACLineStatus == 0).then_some(s.BatteryLifeTime / 60)
+}
+
+/// The Wi-Fi this PC is on. A VPN hides it behind an adapter of its own, so all connections are looked through.
+pub fn wifi() -> Option<String> {
+    use windows::Networking::Connectivity::*;
+    NetworkInformation::GetConnectionProfiles().ok()?.into_iter().find(|p| p.IsWlanConnectionProfile() == Ok(true) && p.GetNetworkConnectivityLevel().is_ok_and(|l| l != NetworkConnectivityLevel::None))
+        .and_then(|p| p.ProfileName().ok()).map(|n| n.to_string_lossy())
+}
+
 /// 0 offline, 1 cable, 2 Wi-Fi
 pub fn network() -> u8 {
-    use windows::Networking::Connectivity::NetworkInformation;
-    match NetworkInformation::GetInternetConnectionProfile() { Ok(p) => if p.IsWlanConnectionProfile().unwrap_or(false) { 2 } else { 1 }, Err(_) => 0 }
+    if wifi().is_some() { return 2; }
+    windows::Networking::Connectivity::NetworkInformation::GetInternetConnectionProfile().is_ok() as u8
 }
 
 pub fn endpoint() -> Option<IAudioEndpointVolume> {
@@ -378,6 +392,8 @@ pub fn endpoint() -> Option<IAudioEndpointVolume> {
 }
 
 pub fn time() -> String { let t = unsafe { GetLocalTime() }; format!("{:02}:{:02}", t.wHour, t.wMinute) }
+/// (day, month, year)
+pub fn today() -> (i64, i64, i64) { let t = unsafe { GetLocalTime() }; (t.wDay as i64, t.wMonth as i64, t.wYear as i64) }
 pub fn clock() -> String {
     let t = unsafe { GetLocalTime() };
     let d = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][t.wDayOfWeek as usize % 7];

@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
-mod bar; mod config; mod dock; mod genie; mod gfx; mod install; mod pad; mod panel; mod ram; mod startup; mod sys;
+mod bar; mod calendar; mod card; mod config; mod control; mod device; mod dock; mod genie; mod gfx; mod install; mod pad; mod panel; mod ram; mod startup; mod sys;
 
 use bar::{Bar, Hit};
 use config::Config;
@@ -68,8 +68,28 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Slow(u8) }
+enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Slow(u8), Device(control::State, Option<Option<Image>>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
+
+/// The card that is open under the menu bar, next to the memory card.
+enum Pop { Control(control::Control), Cal(calendar::Cal) }
+impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) => &mut c.card, Pop::Cal(c) => &mut c.card } } }
+
+/// Radios, brightness and music. Starts with the first use and sleeps whenever the control center is closed.
+fn devices(rx: Receiver<device::Ask>, out: Out) {
+    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    let mut song = None;
+    while let Ok(mut a) = rx.recv() {
+        // a slider sends many values; only the newest counts
+        let mut rest = vec![];
+        for n in rx.try_iter() { if matches!((a, n), (device::Ask::Bright(_), device::Ask::Bright(_)) | (device::Ask::Read, _)) { a = n; } else { rest.push(n); } }
+        for a in std::iter::once(a).chain(rest) {
+            let (s, cover) = device::run(a, &song);
+            song = s.song.clone();
+            out.send(Res::Device(s, cover));
+        }
+    }
+}
 
 /// Results arrive over a channel plus a nudge to the main thread.
 #[derive(Clone)]
@@ -92,7 +112,7 @@ fn worker(rx: Receiver<Req>, out: Out, slow: bool) {
 struct Lumen {
     cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
-    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, genie: Option<genie::Genie>,
+    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>,
     apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
     imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
     dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
@@ -128,7 +148,7 @@ impl Lumen {
                 std::thread::spawn(move || { if slow { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); } worker(rx, o, slow) });
             }
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, genie: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -268,9 +288,11 @@ impl Lumen {
         self.check_full(fg);
         if self.tick % 4 == 0 { for h in sys::app_windows() { self.remember(h); } }
         if let Some(p) = &mut self.panel {
-            if self.tick % 3 == 0 && !p.closing { self.ask_top(); }
+            if self.tick % 3 == 0 && !p.card.closing { self.ask_top(); }
             self.draw_panel();
         }
+        self.feed_pop();
+        if self.tick % 2 == 0 && matches!(&self.pop, Some(Pop::Control(c)) if c.drag.is_none()) { self.ask_device(device::Ask::Read); }
         // the Windows taskbar comes back on its own now and then
         match self.peek {
             Some(t) => {
@@ -329,7 +351,7 @@ impl Lumen {
     }
 
     fn row_menu(&mut self, n: usize) {
-        let Some((h, u)) = self.panel.as_ref().and_then(|p| Some((p.h, p.top.get(n)?.clone()))) else { return };
+        let Some((h, u)) = self.panel.as_ref().and_then(|p| Some((p.card.h, p.top.get(n)?.clone()))) else { return };
         let keep = self.cfg.ram_keep.contains(&u.exe);
         let mut m = vec![(1, "Dọn riêng app này".to_string(), false), (2, "Không bao giờ dọn app này".into(), keep)];
         if ram::may_end(&u.exe, &u.path) {
@@ -351,7 +373,7 @@ impl Lumen {
     }
 
     fn end_app(&mut self, u: ram::Use) {
-        let Some(h) = self.panel.as_ref().map(|p| p.h) else { return };
+        let Some(h) = self.panel.as_ref().map(|p| p.card.h) else { return };
         let t = wide(&format!("Tắt hẳn {}?\n\nNhững gì chưa lưu trong app này sẽ mất.", u.title));
         if unsafe { MessageBoxW(Some(h), pw(&t), w!("Lumen"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST) } != IDOK { return; }
         let n = ram::end(&u.exe);
@@ -384,6 +406,15 @@ impl Lumen {
                 }
                 Res::App(h, pid, a) => { self.apps.learn(h, pid, a); self.dirty.get_or_insert_with(Instant::now); if self.front.0 as isize == h { self.front_name(); } }
                 Res::Slow(n) => { self.bar.info.net = n; self.vol = sys::endpoint(); self.bar.draw(&self.g); }
+                Res::Device(s, cover) => {
+                    if let Some(im) = cover { self.cover = im.map(Rc::new); }
+                    if let Some(Pop::Control(c)) = &mut self.pop {
+                        // while the hand is on a slider its own value is the newer one
+                        let bright = if c.drag.is_some() { c.st.bright } else { s.bright };
+                        let s = control::State { bright, ..s };
+                        if c.st != s || c.cover.as_ref().map(Rc::as_ptr) != self.cover.as_ref().map(Rc::as_ptr) { (c.st, c.cover, c.dirty) = (s, self.cover.clone(), true); }
+                    }
+                }
                 Res::Top(t) => if let Some(p) = &mut self.panel { p.top = t; self.want_top_icons(); self.draw_panel(); }
                 Res::Starts(l, u, off) => {
                     self.starts = l;
@@ -463,20 +494,148 @@ impl Lumen {
     }
 
     fn toggle_panel(&mut self) {
-        if let Some(p) = &mut self.panel { p.closing = true; return; }
-        let s = self.g.s;
-        let (w, h) = Panel::size();
-        let x = (self.bar.left_of(Hit::Ram) - 120.0).min(self.sw as f32 / s - w);
-        let Ok(hw) = window(w!("Lumen RAM"), TOOL, (x * s) as i32, ((bar::H - 6.0) * s) as i32, (w * s) as i32, (h * s) as i32) else { return };
-        if let Ok(p) = Panel::new(&self.g, hw) {
+        if let Some(p) = &mut self.panel { p.card.closing = true; return; }
+        let Some((hw, x)) = self.card_window(w!("Lumen RAM"), panel::H, Hit::Ram) else { return };
+        if let Ok(p) = Panel::new(&self.g, hw, x) {
             self.panel = Some(p);
             self.draw_panel();
             self.ask_top();
-            unsafe {
-                // test runs must not take the keyboard from the user
-                if cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some() { let _ = ShowWindow(hw, SW_SHOWNA); }
-                else { let _ = ShowWindow(hw, SW_SHOW); let _ = SetForegroundWindow(hw); }
+            self.show_card(hw);
+        }
+    }
+
+    /// A window for a card under one of the bar's buttons, and where the card grows from.
+    fn card_window(&self, name: PCWSTR, height: f32, under: Hit) -> Option<(HWND, f32)> {
+        let s = self.g.s;
+        let (w, h) = (card::W + 2.0 * card::M, height + 2.0 * card::M);
+        let at = self.bar.left_of(under);
+        let x = (at - 120.0).min(self.sw as f32 / s - w + 4.0);
+        Some((window(name, TOOL, (x * s) as i32, ((bar::H - 6.0) * s) as i32, (w * s) as i32, (h * s) as i32).ok()?, (at + 20.0 - x).clamp(0.0, w)))
+    }
+
+    fn show_card(&self, h: HWND) {
+        unsafe {
+            // test runs must not take the keyboard from the user
+            if cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some() { let _ = ShowWindow(h, SW_SHOWNA); }
+            else { let _ = ShowWindow(h, SW_SHOW); let _ = SetForegroundWindow(h); }
+        }
+    }
+
+    // ---- control center and calendar ----
+
+    fn toggle_pop(&mut self, under: Hit) {
+        let cal = under == Hit::Clock;
+        if let Some(mut p) = self.pop.take() {
+            if matches!(p, Pop::Cal(_)) == cal { p.card().closing = true; self.pop = Some(p); return; }
+            let h = p.card().h;
+            drop(p);
+            unsafe { let _ = DestroyWindow(h); }
+        }
+        let Some((h, x)) = self.card_window(if cal { w!("Lumen calendar") } else { w!("Lumen control") }, if cal { calendar::H } else { control::H }, under) else { return };
+        let p = if cal { calendar::Cal::new(&self.g, h, x, sys::today()).map(Pop::Cal) } else { control::Control::new(&self.g, h, x).map(Pop::Control) };
+        let Ok(p) = p else { unsafe { let _ = DestroyWindow(h); } return };
+        self.pop = Some(p);
+        self.feed_pop();
+        self.ask_device(device::Ask::Read);
+        self.show_card(h);
+    }
+
+    fn ask_device(&mut self, a: device::Ask) {
+        if !matches!(self.pop, Some(Pop::Control(_))) { return; }
+        let out = self.out.clone();
+        let _ = self.dev.get_or_insert_with(|| { let (tx, rx) = channel(); std::thread::spawn(move || devices(rx, out)); tx }).send(a);
+    }
+
+    /// Hands the open card what the bar knows already.
+    fn feed_pop(&mut self) {
+        let i = &self.bar.info;
+        match &mut self.pop {
+            Some(Pop::Control(c)) => {
+                let new = (i.vol, i.bat, sys::battery_minutes());
+                if (c.vol, c.bat, c.left) != new && c.drag.is_none() { (c.vol, c.bat, c.left) = new; c.dirty = true; }
             }
+            Some(Pop::Cal(c)) => c.tick(sys::time(), sys::today()),
+            None => {}
+        }
+    }
+
+    fn slide(&mut self, a: control::Act, x: f32) {
+        let v = control::level(x);
+        let Some(Pop::Control(c)) = &mut self.pop else { return };
+        match a {
+            control::Act::Volume if c.vol.is_some() && c.vol != Some(v) => {
+                (c.vol, c.dirty) = (Some(v), true);
+                if let Some(e) = &self.vol { unsafe { let _ = e.SetMasterVolumeLevelScalar(v as f32 / 100.0, std::ptr::null()); let _ = e.SetMute(v == 0, std::ptr::null()); } }
+                self.read_volume();
+                self.bar.draw(&self.g);
+            }
+            // never quite dark, or the way back could not be seen
+            control::Act::Bright if c.st.bright.is_some() && c.st.bright != Some(v.max(3)) => { (c.st.bright, c.dirty) = (Some(v.max(3)), true); self.ask_device(device::Ask::Bright(v.max(3))); }
+            _ => {}
+        }
+    }
+
+    fn control_act(&mut self, a: control::Act) {
+        use control::Act::*;
+        let Some(Pop::Control(c)) = &mut self.pop else { return };
+        c.dirty = true;
+        let mut leave = false;
+        // the switch moves at once; the worker's answer corrects it if Windows refused
+        let ask = match a {
+            Wifi => c.st.wifi.as_mut().map(|b| { *b = !*b; device::Ask::Wifi(*b) }),
+            Bt => c.st.bt.as_mut().map(|b| { *b = !*b; device::Ask::Bt(*b) }),
+            Dark => { c.st.dark = !c.st.dark; Some(device::Ask::Dark(c.st.dark)) }
+            Prev => Some(device::Ask::Prev),
+            Next => Some(device::Ask::Next),
+            Play => c.st.song.as_mut().map(|s| { s.playing = !s.playing; device::Ask::Play }),
+            Bright | Volume => None,
+            _ => { leave = true; None }
+        };
+        if let Some(a) = ask { self.ask_device(a); }
+        if !leave { return; }
+        if let Some(p) = &mut self.pop { p.card().closing = true; }
+        match a {
+            WifiPage => sys::open("ms-settings:network-wifi", ""),
+            BtPage => sys::open("ms-settings:bluetooth", ""),
+            Night => sys::open("ms-settings:nightlight", ""),
+            Battery => sys::open("ms-settings:powersleep", ""),
+            Snip => sys::open("ms-screenclip:", ""),
+            Lock => sys::open("rundll32.exe", "user32.dll,LockWorkStation"),
+            Settings => sys::open("ms-settings:", ""),
+            _ => sys::chord(&[VK_LWIN, VK_A]),
+        }
+    }
+
+    fn pop_event(&mut self, h: HWND, m: u32, w: usize, x: f32, y: f32) {
+        match m {
+            WM_ACTIVATE if w & 0xffff == 0 && unsafe { GetForegroundWindow() } != h => { if let Some(p) = &mut self.pop { p.card().closing = true; } return; }
+            WM_KEYDOWN if w == VK_ESCAPE.0 as usize => { if let Some(p) = &mut self.pop { p.card().closing = true; } return; }
+            _ => {}
+        }
+        match self.pop.as_mut() {
+            Some(Pop::Control(c)) => {
+                let hit = control::hit(x, y);
+                match m {
+                    WM_MOUSEMOVE => { if let Some(a) = c.drag { self.slide(a, x); } else if c.over != hit { (c.over, c.dirty) = (hit, true); } }
+                    WM_MOUSELEAVE => if c.over.take().is_some() { c.dirty = true; },
+                    WM_LBUTTONDOWN => if let Some(a @ (control::Act::Bright | control::Act::Volume)) = hit { c.drag = Some(a); unsafe { SetCapture(h); } self.slide(a, x); },
+                    WM_LBUTTONUP => if c.drag.take().is_some() { unsafe { let _ = ReleaseCapture(); } c.dirty = true; } else if let Some(a) = hit { self.control_act(a); },
+                    _ => {}
+                }
+            }
+            Some(Pop::Cal(c)) => {
+                let hit = c.hit(x, y);
+                match m {
+                    WM_MOUSEMOVE => if c.over != hit { (c.over, c.dirty) = (hit, true); },
+                    WM_MOUSELEAVE => if c.over.take().is_some() { c.dirty = true; },
+                    WM_MOUSEWHEEL => c.act(if (w >> 16) as u16 as i16 > 0 { calendar::Act::Back } else { calendar::Act::Forward }),
+                    WM_KEYDOWN if w == VK_LEFT.0 as usize => c.act(calendar::Act::Back),
+                    WM_KEYDOWN if w == VK_RIGHT.0 as usize => c.act(calendar::Act::Forward),
+                    WM_LBUTTONUP => match hit { Some(calendar::Act::Notices) => { c.card.closing = true; sys::chord(&[VK_LWIN, VK_N]); } Some(a) => c.act(a), None => {} },
+                    _ => {}
+                }
+            }
+            None => {}
         }
     }
 
@@ -661,8 +820,7 @@ impl Lumen {
             Hit::Tray => self.show_tray(),
             Hit::Ram => self.toggle_panel(),
             Hit::Cpu => sys::open("taskmgr.exe", ""),
-            Hit::Quick | Hit::Volume => sys::chord(&[VK_LWIN, VK_A]),
-            Hit::Clock => sys::chord(&[VK_LWIN, VK_N]),
+            Hit::Quick | Hit::Volume | Hit::Clock => self.toggle_pop(h),
         }
     }
 
@@ -754,12 +912,14 @@ impl Lumen {
                         _ => {}
                     }
                     self.bar.draw(&self.g);
-                } else if self.panel.as_ref().is_some_and(|p| p.h == h) {
+                } else if self.pop.as_mut().is_some_and(|p| p.card().h == h) {
+                    self.pop_event(h, m, w, x, y);
+                } else if self.panel.as_ref().is_some_and(|p| p.card.h == h) {
                     let over = Panel::hit(self.panel.as_ref().unwrap().starts, x, y);
                     match m {
                         // a menu or a question of the card itself hands the focus back before this is read
-                        WM_ACTIVATE if w & 0xffff == 0 && unsafe { GetForegroundWindow() } != h => self.panel.as_mut().unwrap().closing = true,
-                        WM_KEYDOWN if w == VK_ESCAPE.0 as usize => self.panel.as_mut().unwrap().closing = true,
+                        WM_ACTIVATE if w & 0xffff == 0 && unsafe { GetForegroundWindow() } != h => self.panel.as_mut().unwrap().card.closing = true,
+                        WM_KEYDOWN if w == VK_ESCAPE.0 as usize => self.panel.as_mut().unwrap().card.closing = true,
                         WM_MOUSEMOVE => { let p = self.panel.as_mut().unwrap(); if p.over != over { p.over = over; self.draw_panel(); } }
                         WM_LBUTTONUP => if let Some(a) = over { self.panel_act(a) },
                         WM_RBUTTONUP => if let Some(Act::Row(n) | Act::Close(n)) = over { self.row_menu(n) },
@@ -815,7 +975,11 @@ impl Lumen {
         moving |= self.bar.step(dt);
         self.soon = !held && !hide;
         if let Some(g) = &mut self.genie { if g.step(dt) { moving = true; } else { self.genie = None; } }
-        if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.h; self.panel = None; unsafe { let _ = DestroyWindow(h); } } } }
+        if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.card.h; self.panel = None; unsafe { let _ = DestroyWindow(h); } } } }
+        if let Some(p) = &mut self.pop {
+            let h = p.card().h;
+            match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt) } { Some(m) => moving |= m, None => { self.pop = None; unsafe { let _ = DestroyWindow(h); } } }
+        }
         if let Some(p) = &mut self.pad { match p.step(dt) { Some(m) => moving |= m, None => {
             let h = p.h;
             self.pad = None;
@@ -962,6 +1126,17 @@ fn main() {
         Some("--deep-clean") => { ram::deep(); return; }
         #[cfg(debug_assertions)]
         Some("--ram-test") => return ram_test(a.get(1).map(String::as_str) == Some("auto")),
+        #[cfg(debug_assertions)]
+        Some("--devices") => {
+            unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+            let t = Instant::now();
+            let (s, c) = device::run(device::Ask::Read, &None);
+            let ms = t.elapsed().as_millis();
+            // writing the present value back shows whether the screen accepts one
+            let set = s.bright.map(device::set_brightness);
+            let _ = std::fs::write(config::dir().join("devices.txt"), format!("{ms} ms, wifi {:?}, bt {:?}, network named {}, bright {:?} settable {set:?}, dark {}, song {} cover {}\n", s.wifi, s.bt, !s.net.is_empty(), s.bright, s.dark, s.song.is_some(), c.flatten().is_some()));
+            return;
+        }
         #[cfg(debug_assertions)]
         Some("--startup-list") => {
             com();
