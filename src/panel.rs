@@ -45,7 +45,7 @@ impl Panel {
         }
         if (378.0..414.0).contains(&y) { return Some(if x < X + 196.0 { Act::Clean } else { Act::Deep }); }
         if (424.0..452.0).contains(&y) {
-            return Some(match x { x if x >= W - X - 42.0 => Act::Auto, x if x >= 226.0 => Act::More, x if x >= 160.0 && x < 190.0 => Act::Less, _ => return None });
+            return Some(match x { x if x >= W - X - 42.0 => Act::Auto, x if x >= 226.0 => Act::More, x if (160.0..190.0).contains(&x) => Act::Less, _ => return None });
         }
         None
     }

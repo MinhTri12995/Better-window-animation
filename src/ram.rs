@@ -1,6 +1,6 @@
 //! Memory manager: hands back memory that idle background programs hold but do not use.
 //! It never touches the program in front, one used in the last minutes, one that is busy, or Windows itself.
-use crate::sys;
+use crate::{lang::tr, sys};
 use std::{collections::HashMap, time::{Duration, Instant}};
 use windows::Win32::{
     Foundation::*, System::{ProcessStatus::*, Threading::*},
@@ -73,6 +73,12 @@ fn path_of(p: &Proc) -> String {
     s
 }
 
+/// Programs with a window. The frame host of Windows only holds the windows of others.
+fn shown() -> Vec<String> { sys::app_windows().into_iter().filter_map(|h| sys::proc_path(sys::pid_of(h))).map(|p| sys::file_name(&p)).filter(|n| n != "applicationframehost.exe").collect() }
+
+/// A name for what has no file one could ask.
+fn bare(exe: &str) -> String { if exe == "memory compression" { tr("Bộ nhớ nén của Windows", "Compressed by Windows").into() } else { exe.trim_end_matches(".exe").into() } }
+
 /// One program with all its processes. `cpu` is in percent of the whole processor.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Task { pub exe: String, pub title: String, pub path: String, pub bytes: u64, pub cpu: f32, pub count: u32, pub open: bool, pub may_end: bool }
@@ -85,7 +91,7 @@ impl Meter {
         let all = processes();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
         let gone = self.at.replace(Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32());
-        let shown: Vec<String> = sys::app_windows().into_iter().filter_map(|h| sys::proc_path(sys::pid_of(h))).map(|p| sys::file_name(&p)).collect();
+        let shown: Vec<String> = shown();
         let mut m: HashMap<&str, Task> = HashMap::new();
         for p in &all {
             let t = m.entry(&p.name).or_insert_with(|| Task { exe: p.name.clone(), title: String::new(), path: path_of(p), bytes: 0, cpu: 0.0, count: 0, open: shown.contains(&p.name), may_end: false });
@@ -97,7 +103,7 @@ impl Meter {
         let mut v: Vec<Task> = m.into_values().collect();
         for t in &mut v {
             t.may_end = may_end(&t.exe, &t.path);
-            t.title = if t.path.is_empty() { t.exe.trim_end_matches(".exe").to_string() } else { self.names.entry(t.path.clone()).or_insert_with(|| sys::app_from_exe(&t.path).name).clone() };
+            t.title = if t.path.is_empty() { bare(&t.exe) } else { self.names.entry(t.path.clone()).or_insert_with(|| sys::app_from_exe(&t.path).name).clone() };
         }
         v
     }
@@ -112,12 +118,12 @@ pub fn top(n: usize) -> Vec<Use> {
     let mut m: HashMap<String, (u64, Proc)> = HashMap::new();
     for p in processes() { let b = p.private; m.entry(p.name.clone()).or_insert_with(|| (0, p)).0 += b; }
     let mut v: Vec<_> = m.into_iter().collect();
-    v.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+    v.sort_by_key(|x| std::cmp::Reverse(x.1.0));
     v.truncate(n);
-    let shown: Vec<String> = sys::app_windows().into_iter().filter_map(|h| sys::proc_path(sys::pid_of(h))).map(|p| sys::file_name(&p)).collect();
+    let shown: Vec<String> = shown();
     v.into_iter().map(|(exe, (bytes, p))| {
         let path = path_of(&p);
-        let title = if path.is_empty() { exe.trim_end_matches(".exe").to_string() } else { sys::app_from_exe(&path).name };
+        let title = if path.is_empty() { bare(&exe) } else { sys::app_from_exe(&path).name };
         Use { title, bytes, hidden: !shown.contains(&exe) && may_end(&exe, &path), path, exe }
     }).collect()
 }
@@ -189,7 +195,7 @@ pub fn clean(j: &Job) -> Outcome {
     }
     std::thread::sleep(Duration::from_millis(400));
     let mut apps: Vec<_> = gone.into_iter().collect();
-    apps.sort_by(|a, b| b.1.cmp(&a.1));
+    apps.sort_by_key(|x| std::cmp::Reverse(x.1));
     Outcome { freed: (sys::memory().3 as i64 - before).max(0), held: None, apps, was, is: sys::memory().0, refused: false }
 }
 

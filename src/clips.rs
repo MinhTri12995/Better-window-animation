@@ -32,7 +32,7 @@ fn two(t: &str, fits: impl Fn(&str) -> bool) -> (String, String) {
     if fits(&a) { return (a, String::new()); }
     let c: Vec<char> = a.chars().collect();
     let (mut lo, mut hi) = (1, c.len());
-    while lo < hi { let m = (lo + hi + 1) / 2; if fits(&c[..m].iter().collect::<String>()) { lo = m; } else { hi = m - 1; } }
+    while lo < hi { let m = (lo + hi).div_ceil(2); if fits(&c[..m].iter().collect::<String>()) { lo = m; } else { hi = m - 1; } }
     let cut = c[..lo].iter().rposition(|x| *x == ' ').filter(|p| *p > lo / 2).map_or(lo, |p| p + 1);
     (c[..cut].iter().collect::<String>().trim_end().into(), c[cut..].iter().collect())
 }

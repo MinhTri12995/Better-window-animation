@@ -73,7 +73,7 @@ impl Key {
 fn set_value(key: &str, name: &str, kind: REG_VALUE_TYPE, d: &[u8]) -> bool {
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, pw(&wide(key)), pw(&wide(name)), kind.0, Some(d.as_ptr() as _), d.len() as u32) == ERROR_SUCCESS }
 }
-fn text(d: &[u8]) -> String { let w: Vec<u16> = d.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect(); String::from_utf16_lossy(&w) }
+fn text(d: &[u8]) -> String { let w: Vec<u16> = d.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect(); String::from_utf16_lossy(&w) }
 
 /// The program a command line starts.
 pub fn exe_of(cmd: &str) -> String {

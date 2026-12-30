@@ -33,6 +33,20 @@ pub fn keep_pace(on: bool) {
     }
 }
 
+/// How much larger than at 96 dots per inch the main screen shows everything.
+pub fn scale() -> f32 {
+    use windows::Win32::UI::HiDpi::*;
+    let (mut x, mut y) = (96, 96);
+    unsafe { let _ = GetDpiForMonitor(MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY), MDT_EFFECTIVE_DPI, &mut x, &mut y); }
+    x as f32 / 96.0
+}
+
+/// Time since the last key or mouse movement.
+pub fn idle() -> std::time::Duration {
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, ..Default::default() };
+    unsafe { if !GetLastInputInfo(&mut i).as_bool() { return Default::default(); } std::time::Duration::from_millis(GetTickCount().wrapping_sub(i.dwTime) as u64) }
+}
+
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
 pub fn pw(v: &[u16]) -> PCWSTR { PCWSTR(v.as_ptr()) }
 unsafe fn take(p: PWSTR) -> String { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as _)); s }
@@ -290,10 +304,10 @@ pub fn icon(parse: &str, px: i32) -> Option<Image> {
         ReleaseDC(None, dc);
         let _ = DeleteObject(bmp.into());
         if n == 0 { return None; }
-        if d.chunks_exact(4).all(|p| p[3] == 0) { d.chunks_exact_mut(4).for_each(|p| p[3] = 255); }
+        if d.as_chunks::<4>().0.iter().all(|p| p[3] == 0) { d.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255); }
         // Some icons come back with straight alpha; a colour above its alpha gives them away.
-        if d.chunks_exact(4).any(|p| p[..3].iter().any(|&c| c > p[3])) {
-            d.chunks_exact_mut(4).for_each(|p| for i in 0..3 { p[i] = (p[i] as u32 * p[3] as u32 / 255) as u8; });
+        if d.as_chunks::<4>().0.iter().any(|p| p[..3].iter().any(|&c| c > p[3])) {
+            d.as_chunks_mut::<4>().0.iter_mut().for_each(|p| for i in 0..3 { p[i] = (p[i] as u32 * p[3] as u32 / 255) as u8; });
         }
         Some(Image { w: w as u32, h: h as u32, px: d })
     }
@@ -428,6 +442,12 @@ pub fn wifi() -> Option<String> {
     use windows::Networking::Connectivity::*;
     NetworkInformation::GetConnectionProfiles().ok()?.into_iter().find(|p| p.IsWlanConnectionProfile() == Ok(true) && p.GetNetworkConnectivityLevel().is_ok_and(|l| l != NetworkConnectivityLevel::None))
         .and_then(|p| p.ProfileName().ok()).map(|n| n.to_string_lossy())
+}
+
+/// Calls `f` whenever the connection changes.
+pub fn on_network(f: impl Fn() + Send + Sync + 'static) {
+    use windows::Networking::Connectivity::*;
+    let _ = NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(move |_| { f(); Ok(()) }));
 }
 
 /// 0 offline, 1 cable, 2 Wi-Fi

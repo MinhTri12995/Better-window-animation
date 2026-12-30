@@ -100,7 +100,7 @@ impl Prefs {
     fn value(x: f32, lo: f32, hi: f32, step: f32) -> f32 { let p = ((x - (WIDE - TRACK)) / TRACK).clamp(0.0, 1.0); (lo + ((hi - lo) * p / step).round() * step).clamp(lo, hi) }
     pub fn hit(&self, x: f32, y: f32, c: &Config) -> Option<Act> {
         let (x, y) = (x - M, y - M);
-        if (12.0..SIDE - 8.0).contains(&x) { let n = (y - Self::tab_y(0)) / 42.0; return (0.0..COUNT as f32).contains(&n).then(|| Act::Page(n as usize)); }
+        if (12.0..SIDE - 8.0).contains(&x) { let n = (y - Self::tab_y(0)) / 42.0; return (0.0..COUNT as f32).contains(&n).then_some(Act::Page(n as usize)); }
         if x > W - 48.0 && y < 46.0 { return Some(Act::Close); }
         let n = (y - ROWS) / ROW;
         if n < 0.0 { return None; }

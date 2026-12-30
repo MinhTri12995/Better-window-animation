@@ -105,7 +105,7 @@ fn english(line: &str) -> String {
             s if num(i) && matches!(next, "m" | "min" | "mins" | "minute" | "minutes") => (format!("{s} phut"), 2),
             s if num(i) && matches!(next, "h" | "hr" | "hrs" | "hour" | "hours") => (format!("{s} tieng"), 2),
             s if num(i) && matches!(next, "sec" | "secs" | "second" | "seconds") => (format!("{s} giay"), 2),
-            s if later && num(i) && s.ends_with(|c| c == 'h' || c == 'm') => (format!("{} {}", &s[..s.len() - 1], if s.ends_with('h') { "tieng" } else { "phut" }), 1),
+            s if later && num(i) && s.ends_with(['h', 'm']) => (format!("{} {}", &s[..s.len() - 1], if s.ends_with('h') { "tieng" } else { "phut" }), 1),
             s if week(s).is_some() => (week(s).unwrap().into(), 1),
             _ => (w[i].into(), 1),
         };

@@ -108,9 +108,9 @@ impl Cal {
     pub fn hit(&self, x: f32, y: f32) -> Option<Act> {
         let (x, y) = (x - M, y - M);
         if (92.0..122.0).contains(&y) {
-            if x >= W - X - 30.0 && x < W - X { return Some(Act::Forward); }
-            if x >= W - X - 62.0 && x < W - X - 30.0 { return Some(Act::Back); }
-            if x >= X && x < 200.0 { return Some(Act::Today); }
+            if (W - X - 30.0..W - X).contains(&x) { return Some(Act::Forward); }
+            if (W - X - 62.0..W - X - 30.0).contains(&x) { return Some(Act::Back); }
+            if (X..200.0).contains(&x) { return Some(Act::Today); }
         }
         if (GRID..GRID + 6.0 * ROW).contains(&y) && (X..W - X).contains(&x) {
             let d = first(self.page.0, self.page.1) + ((y - GRID) / ROW) as i64 * 7 + ((x - X) / CELL) as i64;

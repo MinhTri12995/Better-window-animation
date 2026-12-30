@@ -5,7 +5,6 @@ use crate::{config, gfx::Image, shot, sys};
 use std::{collections::{hash_map::DefaultHasher, HashSet}, fs, hash::{Hash, Hasher}, path::PathBuf, sync::{atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}, mpsc::Receiver, Arc}, time::Duration};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Gdi::HBITMAP, Imaging::*}, Security::Cryptography::*, System::{Com::*, DataExchange::*, Memory::*, Threading::*}, UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
 
-/// Copies without a pin that are kept.
 /// How many without a pin stay; a setting.
 pub static KEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(100);
 fn keep() -> usize { KEEP.load(std::sync::atomic::Ordering::Relaxed) }
@@ -182,7 +181,7 @@ fn grab(h: HWND, f: &IWICImagingFactory, id: u64) -> Option<Clip> {
             Body::Files((0..n.min(500)).map(|i| { let mut b = vec![0u16; 1024]; let l = unsafe { DragQueryFileW(d, i, Some(&mut b)) } as usize; String::from_utf16_lossy(&b[..l]) }).collect())
         } else if has(TEXT) {
             let b = bytes(TEXT)?;
-            let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+            let u: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
             if u.len() > LONG { return None; }
             let t = String::from_utf16_lossy(&u);
             if t.trim().is_empty() { return None; }
@@ -198,7 +197,7 @@ fn grab(h: HWND, f: &IWICImagingFactory, id: u64) -> Option<Clip> {
                 let s = f.CreateBitmapScaler().ok()?;
                 s.Initialize(&b, tw, th, WICBitmapInterpolationModeFant).ok()?;
                 let mut thumb = shot::pixels(f, &s.cast().ok()?)?;
-                thumb.px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                thumb.px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
                 let d = shot::encode(f, &b.cast().ok()?, w, h, &GUID_ContainerFormatPng)?;
                 let mut x = DefaultHasher::new();
                 d.hash(&mut x);

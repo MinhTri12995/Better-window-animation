@@ -49,8 +49,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         // test runs name a window of their own to minimize or restore, so no real click is ever needed
         TEST_OPEN if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
         TEST_TOGGLE if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
-        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_TIMER
-        | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_CLIPBOARDUPDATE | clip::OPEN => push(Ev::Msg(h, m, w.0, l.0)),
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_TIMER
+        | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_CLIPBOARDUPDATE | WM_DPICHANGED | clip::OPEN | SHOW => push(Ev::Msg(h, m, w.0, l.0)),
         _ if m == CREATED.get() && m != 0 => push(Ev::Msg(h, m, 0, 0)),
         _ => {}
     }
@@ -71,6 +71,8 @@ fn window(name: PCWSTR, ex: WINDOW_EX_STYLE, x: i32, y: i32, w: i32, h: i32) -> 
         CreateWindowExW(ex, w!("LumenWin"), name, WS_POPUP, x, y, w, h, None, None, Some(hi), None)
     }
 }
+/// A second start asks the running copy to show itself.
+const SHOW: u32 = WM_APP + 12;
 const TEST_TOGGLE: u32 = WM_APP + 9;
 const TEST_OPEN: u32 = WM_APP + 11;
 const TOOL: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOREDIRECTIONBITMAP.0);
@@ -141,7 +143,7 @@ impl Lumen {
     fn new() -> Result<Lumen> {
         unsafe {
             let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-            let s = GetDpiForSystem() as f32 / 96.0;
+            let s = sys::scale();
             let g = Gfx::new(s)?;
             let mut cfg = Config::load();
             lang::choose(&cfg.lang);
@@ -190,6 +192,9 @@ impl Lumen {
             l.numbers();
             l.layer();
             let _ = l.req.send(Req::Apps);
+            let _ = l.urgent.send(Req::Slow);
+            let tell = l.urgent.clone();
+            sys::on_network(move || { let _ = tell.send(Req::Slow); });
             SetTimer(Some(main), 1, 1000, None);
             for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART),
                 (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE), (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)] {
@@ -293,7 +298,6 @@ impl Lumen {
         i.clock = sys::clock();
         i.cleaning = self.cleaning;
         i.show = self.cfg.bar;
-        if self.tick % 10 == 0 { let _ = self.urgent.send(Req::Slow); }
         self.read_volume();
         self.bar.draw(&self.g);
     }
@@ -309,10 +313,15 @@ impl Lumen {
         self.ring();
         if self.genie.is_some() || self.flight.is_some() { return; }
         self.tick += 1;
+        // nobody there: the bar needs no fresh numbers every other second, only the right time
+        let away = sys::idle() > Duration::from_secs(60);
+        // Windows tells when the network changes; this look is for the case that it forgets. The speaker may be another one by now
+        if self.tick.is_multiple_of(60) { let _ = self.urgent.send(Req::Slow); }
+        if self.tick.is_multiple_of(10) && !away { self.vol = sys::endpoint(); }
         // many programs draw their own minimize button, which nobody can watch, so pictures are taken ahead of time
-        if self.cfg.genie && !self.full {
+        if self.cfg.genie && !self.full && !away {
             if self.tick == 3 { for h in sys::app_windows() { if unsafe { !IsIconic(h).as_bool() } { let _ = self.shots.send(shot::Ask::Refresh(h.0 as isize)); } } }
-            if (self.tick - self.front_at == 2 || self.tick % 20 == 0) && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
+            if (self.tick - self.front_at == 2 || self.tick.is_multiple_of(20)) && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
         }
         // should Windows ever swallow a "mouse left", the dock must not stay open
         let mut c = POINT::default();
@@ -321,18 +330,18 @@ impl Lumen {
             if c.x < a.0 || c.x >= a.0 + a.2 || c.y < a.1 { self.dock.cursor = None; self.dock.wake(); }
         }
         if self.genie.is_none() { self.native_resume(false); }
-        if self.tick % 2 == 0 || self.cleaning { self.numbers(); }
+        if self.tick.is_multiple_of(if away { 10 } else { 2 }) || self.cleaning { self.numbers(); }
         let fg = unsafe { GetForegroundWindow() };
         self.check_full(fg);
-        if self.tick % 4 == 0 { for h in sys::app_windows() { self.remember(h); } }
+        if self.tick.is_multiple_of(4) && !away { for h in sys::app_windows() { self.remember(h); } }
         if let Some(p) = &mut self.panel {
-            if self.tick % 3 == 0 && !p.card.closing { self.ask_top(); }
+            if self.tick.is_multiple_of(3) && !p.card.closing { self.ask_top(); }
             self.draw_panel();
         }
         self.feed_pop();
         let page = match &self.pop { Some(Pop::Control(c)) if c.drag.is_none() => Some(c.page()), _ => None };
         if let (Some(p), 0) = (page, self.tick % 2) {
-            self.ask_device(match p { None => device::Ask::Read, Some(control::Page::Wifi) => device::Ask::Nets { look: self.tick % 16 == 0 }, Some(control::Page::Bt) => device::Ask::Devices });
+            self.ask_device(match p { None => device::Ask::Read, Some(control::Page::Wifi) => device::Ask::Nets { look: self.tick.is_multiple_of(16) }, Some(control::Page::Bt) => device::Ask::Devices });
         }
         // the Windows taskbar comes back on its own now and then
         match self.peek {
@@ -344,7 +353,7 @@ impl Lumen {
             }
             None => if sys::taskbar_visible() { sys::hide_taskbar(); }
         }
-        if self.cfg.ram_auto && self.tick % 5 == 0 && !self.cleaning && self.tick > 1200 {
+        if self.cfg.ram_auto && self.tick.is_multiple_of(5) && !self.cleaning && self.tick > 1200 {
             let due = self.last_clean.is_none_or(|t| t.elapsed().as_secs() >= self.cfg.ram_cooldown_s * self.waits);
             if due && sys::memory().0 * 100.0 >= self.cfg.ram_threshold as f32 { self.clean(true, false, None); }
         }
@@ -366,7 +375,7 @@ impl Lumen {
             let gain = || (sys::memory().3 as i64 - start as i64).max(0);
             let mut r = ram::clean(&j);
             (r.was, r.refused) = (was, refused);
-            if j.deep { r.freed = gain(); if !refused { r.apps.push(("cache Windows".into(), 0)); } }
+            if j.deep { r.freed = gain(); if !refused { r.apps.push((tr("bộ đệm Windows", "Windows cache").into(), 0)); } }
             out.send(Res::Cleaned(r.clone(), auto));
             // look again once the programs had time to take back what they need
             std::thread::sleep(Duration::from_secs(20));
@@ -453,7 +462,7 @@ impl Lumen {
                 }
                 Res::App(h, pid, a) => { self.apps.learn(h, pid, a); self.dirty.get_or_insert_with(Instant::now); if self.front.0 as isize == h { self.front_name(); } }
                 Res::Drawn(h) => if let Some(f) = self.flight.as_mut().filter(|f| f.src.0 as isize == h) { f.drawn(); },
-                Res::Slow(n) => { self.bar.info.net = n; self.vol = sys::endpoint(); self.bar.draw(&self.g); }
+                Res::Slow(n) => { self.bar.info.net = n; self.bar.draw(&self.g); }
                 Res::Clip(g) => match g {
                     clip::Got::All(v) => { let new = std::mem::replace(&mut self.clips, v); for c in new.into_iter().rev() { clip::add(&mut self.clips, c); } self.clips_changed(false); }
                     clip::Got::New(c) if !self.cfg.clip_pics && matches!(*c.body, clip::Body::Image { .. }) => self.clips_changed(true),
@@ -547,7 +556,7 @@ impl Lumen {
                 let n = n + self.panel.as_ref().map_or(0, |p| p.scroll);
                 let Some(e) = self.starts.get_mut(n) else { return };
                 let on = !e.on;
-                self.lean_note = if e.set(on) { self.usage.wanted(e, on); (format!("{} {}", if on { tr("Đã bật lại", "Turned on:") } else { tr("Đã tắt", "Off") }, e.name), if on { tr("App sẽ tự mở cùng Windows", "It opens with Windows again") } else { tr("Từ lần mở máy sau, app chỉ chạy khi bạn mở", "From the next start it runs only when opened") }.into()) }
+                self.lean_note = if e.set(on) { self.usage.wanted(e, on); (format!("{} {}", if on { tr("Đã bật lại", "Turned on:") } else { tr("Đã tắt", "Turned off:") }, e.name), if on { tr("App sẽ tự mở cùng Windows", "It opens with Windows again") } else { tr("Từ lần mở máy sau, app chỉ chạy khi bạn mở", "From the next start it runs only when opened") }.into()) }
                     else { (say!("Windows không cho đổi {}", "Windows did not allow changing {}", e.name), String::new()) };
                 self.draw_panel();
             }
@@ -1431,6 +1440,8 @@ impl Lumen {
             Ev::Msg(h, m, w, l) => {
                 let (px, py) = xy(l);
                 let (x, y) = (px / s, py / s);
+                // another size of everything: start afresh, as with another resolution
+                if m == WM_DPICHANGED { if sys::scale() != s { self.quit = Some(true); } return; }
                 if m == WM_MOUSEMOVE { self.track(h); }
                 if m == WM_MOUSELEAVE { self.tracked.remove(&(h.0 as isize)); }
                 // the dock and the bar never take the focus, so a press on them has to close an open menu
@@ -1444,6 +1455,7 @@ impl Lumen {
                         WM_CLOSE => self.quit = Some(false),
                         WM_CLIPBOARDUPDATE => { let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
+                        SHOW => if !matches!(self.pop, Some(Pop::Prefs(_))) { self.open_prefs(0) },
                         TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), n if n < 10 => {} n => self.open_prefs(n - 10) },
                         TEST_TOGGLE => {
                             let t = HWND(w as _);
@@ -1708,7 +1720,9 @@ fn watch(pid: u32) {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         sys::restore_taskbar();
         // a crash gets a fresh start, someone ending the task does not
-        if c > 0x8000_0000 && t.elapsed() > Duration::from_secs(20) { if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).spawn(); } }
+        let booting = windows::Win32::System::SystemInformation::GetTickCount64() < 300_000;
+        if c > 0x8000_0000 && (booting || t.elapsed() > Duration::from_secs(20)) {
+            if booting { std::thread::sleep(Duration::from_secs(3)); } if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).spawn(); } }
     }
 }
 
@@ -1773,12 +1787,22 @@ fn main() {
         let Ok(m) = CreateMutexW(None, false, w!("Local\\Lumen-running")) else { return };
         let wait = if a.first().is_some_and(|x| x == "--again") { 6000 } else { 300 };
         let r = WaitForSingleObject(m, wait);
-        if r != WAIT_OBJECT_0 && r != WAIT_ABANDONED { return; }
+        if r != WAIT_OBJECT_0 && r != WAIT_ABANDONED {
+            // it runs already: whoever clicked its icon wants to see something
+            if let (true, Ok(h)) = (a.is_empty(), FindWindowW(w!("LumenMain"), None)) { let _ = AllowSetForegroundWindow(sys::pid_of(h)); let _ = PostMessageW(Some(h), SHOW, WPARAM(0), LPARAM(0)); }
+            return;
+        }
     }
     if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).args(["--watch", &std::process::id().to_string()]).spawn(); }
     if let Err(e) = run() {
         sys::restore_taskbar();
         let _ = std::fs::write(config::dir().join("error.txt"), format!("{e:?}"));
+        // right after the PC came up, the desktop may not be ready yet: a few more tries, further and further apart
+        let n: u64 = if a.first().is_some_and(|x| x == "--again") { a.get(1).and_then(|n| n.parse().ok()).unwrap_or(0) } else { 0 };
+        if n < 5 {
+            std::thread::sleep(Duration::from_secs(n + 1));
+            if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).args(["--again", &(n + 1).to_string()]).spawn(); }
+        }
         std::process::exit(2);
     }
 }

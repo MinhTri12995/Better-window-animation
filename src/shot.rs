@@ -46,7 +46,7 @@ fn capture(h: HWND) -> Option<Image> {
                 let (fw, fh) = ((fw as usize).min(w as usize - dx), (fh as usize).min(hh as usize - dy));
                 let mut px = Vec::with_capacity(fw * fh * 4);
                 for y in 0..fh { let a = ((y + dy) * w as usize + dx) * 4; px.extend_from_slice(&all[a..a + fw * 4]); }
-                px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
                 out = Some(Image { w: fw as u32, h: fh as u32, px });
             }
             SelectObject(dc, old);
@@ -158,8 +158,9 @@ pub fn run(rx: Receiver<Ask>) {
     }
 }
 
-/// How long programs take to come back, in a small local file: the way to see which one is slow.
+/// Test builds note how long programs take to come back: the way to see which one is slow.
 fn note(h: isize, t: Instant) {
+    if !cfg!(debug_assertions) { return; }
     let p = crate::config::dir().join("returns.txt");
     let old = std::fs::read_to_string(&p).unwrap_or_default();
     let skip = old.lines().count().saturating_sub(199);

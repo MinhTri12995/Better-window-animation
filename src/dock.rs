@@ -263,7 +263,7 @@ impl Dock {
         }
         // name label
         let want = if self.off.abs() < 1.0 && over { self.cursor.and_then(|c| self.hit(c)) } else { None };
-        if want != self.label_for && want.is_some() { self.draw_label(g, want.unwrap())?; }
+        if let Some(n) = want.filter(|_| want != self.label_for) { self.draw_label(g, n)?; }
         if let Some(n) = want { let it = &self.items[n]; self.label.SetOffset(v3((it.x + it.size / 2.0 - self.label_w / 2.0).round(), base - LIFT - it.size - 38.0))?; }
         self.label_for = want;
         go(&mut self.label_a, want.is_some() as u8 as f32, 20.0, &mut moving);
