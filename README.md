@@ -10,6 +10,8 @@ A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in 
 - **Minimize and restore**: windows fly into their dock icon. On the way back, a picture of the window flies out at once and covers for the app until it has drawn itself. The picture stays in memory and is never written to disk.
 - **Any refresh rate**: motion runs at the same speed on every screen, whatever its Hz.
 - **Menu bar**: the app in front, RAM, CPU, clipboard, alarms, volume, network, battery, clock. Hide what you don't need.
+- **Dynamic Island**: shows in the middle of the menu bar while music plays, with the cover and bars in its colour. Click it for previous, pause and next.
+- **Focus**: 30 minutes without Windows notifications, with a countdown in the island. They come back by themselves, also after a crash. Your alarms still ring. Apps that draw their own pop-ups are not covered.
 - **Moon menu**: tasks, alarms, clipboard, settings, lock and power in one small panel.
 - **Control Center**: Wi-Fi, Bluetooth, dark mode, music, brightness, volume and battery. The Wi-Fi and Bluetooth tiles open into lists of networks and devices.
 - **Clipboard**: Win+V opens a history of text, images, links and files. Search, pin, click to paste. Copies that an app marks as private, such as passwords, are left out. The history is stored encrypted on your PC.
@@ -68,6 +70,7 @@ cargo build --release
 | `card.rs`, `rows.rs`, `menu.rs` | the glass card and moving list others build on; menus |
 | `control.rs`, `device.rs`, `net.rs` | Control Center, radios, brightness, music, networks |
 | `clip.rs`, `clips.rs` | clipboard history and its card |
+| `island.rs`, `music.rs`, `focus.rs` | the island, what plays, time without notifications |
 | `tasks.rs`, `ram.rs`, `startup.rs` | tasks, measuring and cleaning memory, startup apps |
 | `alarm.rs`, `bells.rs`, `calendar.rs` | alarms and the sentences they understand, calendar |
 | `genie.rs`, `flight.rs`, `shot.rs` | windows flying in and out |

@@ -10,6 +10,8 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 - **Hiệu ứng ẩn và mở lại**: cửa sổ bay vào icon của nó trên dock. Khi mở lại, hình chụp của cửa sổ bay ra ngay và che đến khi app vẽ xong. Hình chỉ nằm trong RAM, không ghi ra ổ đĩa.
 - **Theo Hz của màn hình**: chuyển động cùng tốc độ trên màn hình 60, 120, 144 hay 165 Hz.
 - **Thanh menu**: tên app đang mở, RAM, CPU, clipboard, báo thức, âm lượng, mạng, pin, giờ. Ẩn hiện từng mục tuỳ ý.
+- **Dynamic Island**: hiện ở giữa thanh menu khi có nhạc, kèm bìa và sóng nhạc theo màu bìa. Bấm vào để lùi bài, tạm dừng, qua bài.
+- **Tập trung**: 30 phút không có thông báo của Windows, đếm ngược ngay trên đảo. Hết giờ thông báo tự bật lại, kể cả khi Lumen bị lỗi giữa chừng. Báo thức của bạn vẫn reo. App tự vẽ thông báo riêng thì không chặn được.
 - **Clipboard**: Win+V mở lịch sử chữ, ảnh, liên kết và tệp. Tìm không cần dấu, ghim, bấm để dán. Bỏ qua mật khẩu mà app đánh dấu riêng tư. Lịch sử lưu trên máy có mã hoá.
 - **Tác vụ**: CPU và RAM của từng app, đóng, tắt hẳn hoặc dọn riêng.
 - **Báo thức, nhắc hẹn, đếm ngược**: gõ một câu như "mai 9h họp nhóm" hay "20 phút nữa lấy đồ". Máy tắt thì không reo được, Lumen báo lại khi máy mở.
@@ -59,6 +61,7 @@ cargo build --release
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
 | `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
 | `clip.rs`, `clips.rs` | lịch sử clipboard và bảng của nó |
+| `island.rs`, `music.rs`, `focus.rs` | Dynamic Island, nhạc đang phát, giờ tập trung |
 | `tasks.rs`, `rows.rs` | trình quản lý tác vụ, danh sách có chuyển động |
 | `alarm.rs`, `bells.rs` | báo thức: hiểu câu gõ vào, hẹn giờ; bảng và thông báo |
 | `prefs.rs`, `menu.rs` | bảng cài đặt, menu mặt trăng và menu chuột phải |
