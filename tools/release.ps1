@@ -11,5 +11,5 @@ if (-not $ok) { exit 1 }
 $exe = "$root\target\publish\Lumen-Setup.exe"
 Copy-Item "$root\target\publish\release\lumen.exe" $exe -Force
 $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe))
-if ($text.IndexOf($env:USERNAME, [StringComparison]::OrdinalIgnoreCase) -ge 0) { 'A personal path is still inside.'; exit 1 }
+if ($text.IndexOf((Split-Path $env:USERPROFILE -NoQualifier), [StringComparison]::OrdinalIgnoreCase) -ge 0) { 'A personal path is still inside.'; exit 1 }
 "$((Get-FileHash $exe).Hash.ToLower())  Lumen-Setup.exe"
