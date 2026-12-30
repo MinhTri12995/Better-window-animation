@@ -37,6 +37,12 @@ pub struct Config {
     pub snooze: u32,
     /// Closed windows leave slowly.
     pub bye: bool,
+    /// Order of the apps in Launchpad: 0 most used, 1 groups made by the AI, 2 by name.
+    pub order: u8,
+    /// Count which apps are used.
+    pub habits: bool,
+    pub ai_url: String,
+    pub ai_model: String,
     /// Music in the menu bar.
     pub island: bool,
     /// How many minutes a quiet time lasts.
@@ -49,7 +55,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config { magnify: true, genie: true, autohide: true, ram_auto: true, ram_threshold: 88,
-                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, lang: String::new(), sound: true, ring: 0, snooze: 5, bye: true, island: true, focus: 30, icon: 40.0, zoom: 1.6, pins: None }
+                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, lang: String::new(), sound: true, ring: 0, snooze: 5, bye: true, order: 0, habits: true, ai_url: crate::ai::URL.into(), ai_model: crate::ai::MODEL.into(), island: true, focus: 30, icon: 40.0, zoom: 1.6, pins: None }
     }
 }
 
@@ -87,6 +93,10 @@ impl Config {
                 "ring" => if let Ok(n) = v.parse::<u8>() { c.ring = n.min(4) },
                 "snooze" => if let Ok(n) = v.parse::<u32>() { c.snooze = n.clamp(1, 120) },
                 "bye" => c.bye = b,
+                "order" => if let Ok(n) = v.parse::<u8>() { c.order = n.min(2) },
+                "habits" => c.habits = b,
+                "ai_url" => c.ai_url = v.into(),
+                "ai_model" => c.ai_model = v.into(),
                 "island" => c.island = b,
                 "focus" => if let Ok(n) = v.parse::<u32>() { c.focus = n.clamp(5, 240) },
                 "icon" => if let Ok(n) = v.parse::<f32>() { c.icon = n.clamp(24.0, 72.0) },
@@ -108,7 +118,7 @@ impl Config {
         let mut s = format!(
             "# Lumen\nmagnify = {}\ngenie = {}\nautohide = {}\nram_auto = {}\nram_threshold = {}\nram_cooldown_s = {}\nlean = {}\nwin_v = {}\nicon = {}\nzoom = {}\n",
             self.magnify, self.genie, self.autohide, self.ram_auto, self.ram_threshold, self.ram_cooldown_s, self.lean, self.win_v, self.icon, self.zoom);
-        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nlang = {}\nsound = {}\nring = {}\nsnooze = {}\nbye = {}\nisland = {}\nfocus = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.lang, self.sound, self.ring, self.snooze, self.bye, self.island, self.focus);
+        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nlang = {}\nsound = {}\nring = {}\nsnooze = {}\nbye = {}\norder = {}\nhabits = {}\nai_url = {}\nai_model = {}\nisland = {}\nfocus = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.lang, self.sound, self.ring, self.snooze, self.bye, self.order, self.habits, self.ai_url, self.ai_model, self.island, self.focus);
         for k in &self.ram_keep { s += &format!("ram_keep = {k}\n"); }
         if let Some(pins) = &self.pins {
             s += "pins = set\n";

@@ -81,7 +81,8 @@ pub fn find(all: &[Clip], tab: usize, query: &str) -> Vec<u64> {
 fn home() -> PathBuf { config::dir().join("clips") }
 fn pic(id: u64) -> PathBuf { home().join(format!("{id:x}.bin")) }
 
-fn seal(d: &[u8], close: bool) -> Option<Vec<u8>> {
+/// Encrypts for this Windows account, or opens what was encrypted so.
+pub fn seal(d: &[u8], close: bool) -> Option<Vec<u8>> {
     unsafe {
         let i = CRYPT_INTEGER_BLOB { cbData: d.len() as u32, pbData: d.as_ptr() as _ };
         let mut o = CRYPT_INTEGER_BLOB::default();
@@ -159,6 +160,12 @@ fn bytes(f: u32) -> Option<Vec<u8>> {
         let _ = GlobalUnlock(m);
         Some(v)
     }
+}
+/// The text that was copied last.
+pub fn copied(h: HWND) -> Option<String> {
+    let _o = Open::new(h)?;
+    let u: Vec<u16> = bytes(TEXT)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|c| *c != 0).collect();
+    Some(String::from_utf16_lossy(&u))
 }
 const TEXT: u32 = 13;
 const BITMAP: u32 = 2;

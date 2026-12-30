@@ -22,7 +22,7 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 - **Menu mặt trăng**: tác vụ, báo thức, clipboard, cài đặt, khoá và tắt máy trong một bảng gọn.
 - **Control Center**: Wi-Fi, Bluetooth, nền tối, nhạc đang phát, độ sáng, âm lượng và pin trong một bảng. Bấm Wi-Fi hoặc Bluetooth, ô nở ra thành danh sách mạng, thiết bị.
 - **Lịch**: bấm vào giờ để xem lịch tháng kèm ngày âm và ngày lễ Việt Nam.
-- **Launchpad**: mọi app trong một lưới, gõ để tìm, không cần dấu ("cai dat" ra "Cài đặt").
+- **Launchpad**: mọi app trên một màn hình, xếp theo app hay dùng vào giờ này, theo nhóm do AI chia, hoặc A đến Z (phím Tab để đổi). Gõ để tìm, không cần dấu ("cai dat" ra "Cài đặt").
 - **Bộ nhớ**: xem app nào ngốn RAM, dọn bằng một nút hoặc tự dọn khi vượt ngưỡng. Lần tự dọn nào ít hiệu quả thì lần sau tự giãn ra.
 - **Tự chạy**: danh sách app mở cùng Windows, gạt để tắt. App 7 ngày không dùng được tự tắt khỏi danh sách này và chỉ chạy khi bạn mở.
 
@@ -32,7 +32,9 @@ Lumen yêu cầu các app nền đang rảnh trả lại phần bộ nhớ chún
 
 "Dọn sâu" xoá thêm phần bộ nhớ đệm ít giá trị nhất của Windows, nên Windows sẽ hỏi quyền quản trị mỗi lần.
 
-Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lại lúc nào cũng được. Bộ gõ, VPN, bảo mật, driver, đồng bộ và trình cập nhật không bao giờ bị tự tắt. Mọi dữ liệu nằm lại trên máy, Lumen không gửi gì ra ngoài.
+Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lại lúc nào cũng được. Bộ gõ, VPN, bảo mật, driver, đồng bộ và trình cập nhật không bao giờ bị tự tắt. Mọi dữ liệu nằm lại trên máy.
+
+**Nhóm AI (mặc định tắt).** Lumen không gửi gì ra ngoài cho tới khi bạn tự dán key [xKiro](https://docs.xkiro.com) trong Cài đặt, mục Sắp xếp app, rồi bấm Phân tích. Mỗi lần bấm, Lumen gửi một lần tên các app và số lần dùng theo buổi. Không gửi tiêu đề cửa sổ, tệp hay thông tin về bạn. Key được mã hoá theo tài khoản Windows và chỉ gửi tới đúng địa chỉ đó. `ai_url` và `ai_model` trong file cài đặt nhận mọi dịch vụ https tương thích OpenAI.
 
 ## Cài đặt
 
@@ -66,6 +68,7 @@ cargo build --release
 | --- | --- |
 | `main.rs` | vòng lặp chính, sự kiện, menu |
 | `gfx.rs` | vẽ bằng Windows.UI.Composition và Direct2D |
+| `habit.rs`, `ai.rs` | đếm app hay dùng, nhóm AI |
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
 | `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
 | `clip.rs`, `clips.rs` | lịch sử clipboard và bảng của nó |

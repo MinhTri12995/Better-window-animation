@@ -21,7 +21,7 @@ A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in 
 - **Alarms, reminders, timers**: type a line such as "tomorrow 9am meeting" or "in 20 min tea". A PC that is off cannot ring; Lumen tells you what you missed.
 - **Memory**: see which apps use the most, clean with one button or automatically above a limit you set.
 - **Startup**: apps that open with Windows, each with a switch. Those unused for 7 days are switched off and run only when you open them.
-- **Launchpad**: all apps in one grid, type to search.
+- **Launchpad**: all apps on one screen, sorted by how often you use them at this time of day, in groups made by an AI, or A to Z. Type to search, Tab changes the order.
 - **Calendar**: a month view with the Vietnamese lunar date and holidays.
 - **Two languages**: English and Vietnamese, under Settings, General.
 
@@ -31,7 +31,9 @@ Lumen asks idle background apps to give back memory they are not using. It leave
 
 "Deep" also drops the least valuable part of the Windows cache, so Windows asks for administrator rights each time.
 
-Startup switches are the same ones Task Manager uses and can be turned back on at any time. Input methods, VPNs, security, drivers, sync and updaters are never switched off automatically. Your data stays on your PC; Lumen sends nothing anywhere.
+Startup switches are the same ones Task Manager uses and can be turned back on at any time. Input methods, VPNs, security, drivers, sync and updaters are never switched off automatically. Your data stays on your PC.
+
+**AI groups (off by default).** Lumen sends nothing anywhere until you paste your own [xKiro](https://docs.xkiro.com) key under Settings, Sorting apps, and press Sort. Then, once per press, it sends the names of your apps and how often each is used at which time of day. No window titles, no files, nothing about you. The key is encrypted for your Windows account and never leaves the PC except to that address. `ai_url` and `ai_model` in the settings file accept any OpenAI-compatible https service.
 
 ## Install
 
@@ -72,6 +74,7 @@ cargo build --release
 | --- | --- |
 | `main.rs` | main loop and events |
 | `gfx.rs`, `motion.rs` | drawing with Windows.UI.Composition and Direct2D; springs and frame pacing |
+| `habit.rs`, `ai.rs` | counting app use, AI groups |
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, menu bar, Launchpad, memory card |
 | `card.rs`, `rows.rs`, `menu.rs` | the glass card and moving list others build on; menus |
 | `control.rs`, `device.rs`, `net.rs` | Control Center, radios, brightness, music, networks |

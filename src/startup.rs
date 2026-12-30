@@ -75,6 +75,18 @@ fn set_value(key: &str, name: &str, kind: REG_VALUE_TYPE, d: &[u8]) -> bool {
 }
 fn text(d: &[u8]) -> String { let w: Vec<u16> = d.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect(); String::from_utf16_lossy(&w) }
 
+/// What Windows itself has counted so far: the id of an app, how often it came to the front, days since then.
+pub fn fronts() -> Vec<(String, u32, f32)> {
+    let Some(k) = open(r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count") else { return vec![] };
+    let turn = |c: char| match c { 'a'..='m' | 'A'..='M' => (c as u8 + 13) as char, 'n'..='z' | 'N'..='Z' => (c as u8 - 13) as char, c => c };
+    k.values().into_iter().filter(|v| v.1.len() >= 72).filter_map(|(n, d)| {
+        let count = u32::from_le_bytes(d[8..12].try_into().ok()?);
+        let when = u64::from_le_bytes(d[60..68].try_into().ok()?);
+        let days = if when == 0 { 0.0 } else { filetime().saturating_sub(when) as f32 / 864_000_000_000.0 };
+        (count > 0).then(|| (n.chars().map(turn).collect::<String>().to_lowercase(), count, days))
+    }).collect()
+}
+
 /// The program a command line starts.
 pub fn exe_of(cmd: &str) -> String {
     let c = cmd.trim();

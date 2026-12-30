@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
 use crate::lang::tr;
-mod bar; mod calendar; mod alarm; mod bells; mod bye; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
+mod bar; mod calendar; mod ai; mod alarm; mod bells; mod bye; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
 
 use bar::{Bar, Hit};
 use config::{Config, Show};
@@ -84,7 +84,7 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
+enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Groups(std::result::Result<ai::Groups, String>), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
@@ -137,7 +137,7 @@ struct Lumen {
     apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
     imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
     dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
-    native_off: Option<Instant>, urgent: Sender<Req>, cached: bool, left: usize, seen: Instant, soon: bool, cleaning: bool, last_clean: Option<Instant>, note: (String, String), waits: u64, usage: startup::Usage, starts: Vec<startup::Entry>, lean_note: (String, String), hist: Vec<f32>, area: (i32, i32, i32, i32), press: Option<(usize, f32)>, tracked: HashSet<isize>, quit: Option<bool>, pad_px: i32,
+    native_off: Option<Instant>, urgent: Sender<Req>, cached: bool, left: usize, seen: Instant, soon: bool, cleaning: bool, last_clean: Option<Instant>, note: (String, String), waits: u64, usage: startup::Usage, habits: habit::Habits, groups: ai::Groups, asking: bool, starts: Vec<startup::Entry>, lean_note: (String, String), hist: Vec<f32>, area: (i32, i32, i32, i32), press: Option<(usize, f32)>, tracked: HashSet<isize>, quit: Option<bool>, pad_px: i32,
 }
 
 fn xy(l: isize) -> (f32, f32) { ((l & 0xffff) as u16 as i16 as f32, ((l >> 16) & 0xffff) as u16 as i16 as f32) }
@@ -190,7 +190,7 @@ impl Lumen {
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
-                cleaning: false, last_clean: None, note: notes().0, waits: 1, usage: startup::Usage::load(), starts: vec![], lean_note: notes().1, hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
+                cleaning: false, last_clean: None, note: notes().0, waits: 1, usage: startup::Usage::load(), habits: habit::Habits::load(), groups: ai::Groups::load(), asking: false, starts: vec![], lean_note: notes().1, hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
                 pad_px: pad::icon_px(s),
             };
             l.apply();
@@ -249,6 +249,7 @@ impl Lumen {
             self.remember(h);
             if let Some(p) = sys::proc_path(sys::pid_of(h)) { if self.usage.saw(&p) { self.usage.save(); } self.used.insert(sys::file_name(&p), Instant::now()); }
             self.front_name();
+            if self.cfg.habits { if let Some(a) = self.app(h) { self.habits.saw(&a); } }
         } else if matches!(sys::class_of(h).as_str(), "Progman" | "WorkerW") {
             (self.bar.info.app, self.bar.info.title) = (tr("Màn hình nền", "Desktop").into(), String::new());
         }
@@ -473,12 +474,28 @@ impl Lumen {
                 }
                 Res::Apps(a) => if self.pad.is_none() {
                     self.list = a;
+                    if self.cfg.habits { self.habits.begin(&self.list); }
                     if self.imgs.is_empty() || !self.cached { self.cached = true; for (l, im) in sys::load_icons(self.pad_px) { self.imgs.entry(l).or_insert_with(|| Rc::new(im)); } }
                     for l in self.list.iter().map(|a| a.launch.clone()) {
                         if !self.imgs.contains_key(&l) && self.asked.insert(l.clone()) { self.left += 1; let _ = self.req.send(Req::Icon(l, self.pad_px)); }
                     }
                 }
-                Res::App(h, pid, a) => { self.apps.learn(h, pid, a); self.dirty.get_or_insert_with(Instant::now); if self.front.0 as isize == h { self.front_name(); } }
+                Res::App(h, pid, a) => { self.apps.learn(h, pid, a); self.dirty.get_or_insert_with(Instant::now); if self.front.0 as isize == h { self.front_name(); if self.cfg.habits { if let Some(a) = self.app(self.front) { self.habits.saw(&a); } } } }
+                Res::Groups(r) => {
+                    self.asking = false;
+                    match r {
+                        Ok(g) => {
+                            ai::tell(say!("Xong lúc {}, {} nhóm", "Done at {}, {} groups", sys::time(), g.names.len()));
+                            g.save();
+                            self.groups = g;
+                            self.cfg.order = 1;
+                            self.cfg.save();
+                            if let Some(p) = &mut self.pad { p.order(&self.g, 1); p.groups(&self.g, self.groups.clone()); }
+                        }
+                        Err(e) => ai::tell(e),
+                    }
+                    if let Some(Pop::Prefs(c)) = &mut self.pop { c.dirty = true; }
+                }
                 Res::Drawn(h) => if let Some(f) = self.flight.as_mut().filter(|f| f.src.0 as isize == h) { f.drawn(); },
                 Res::Slow(n) => { self.bar.info.net = n; self.bar.draw(&self.g); }
                 Res::Clip(g) => match g {
@@ -865,7 +882,7 @@ impl Lumen {
         let (k, v) = match a { Act::Page(n) => return c.go(n), Act::Close => { c.card.closing = true; return; } Act::Set(k, v) => (k, v) };
         c.dirty = true;
         // what cannot be taken back is asked twice
-        if matches!(k, Key::Wipe | Key::Reset | Key::Quit | Key::Forget) && c.sure != Some(k) { c.sure = Some(k); return; }
+        if matches!(k, Key::Wipe | Key::Reset | Key::Quit | Key::Forget | Key::Unlearn) && c.sure != Some(k) { c.sure = Some(k); return; }
         c.sure = None;
         let size = (self.cfg.icon, self.cfg.zoom);
         if prefs::set(&mut self.cfg, k, v) {
@@ -882,11 +899,33 @@ impl Lumen {
             Key::Start => { sys::set_autostart(v != 0.0); if let Some(Pop::Prefs(c)) = &mut self.pop { c.start = sys::autostart(); } }
             Key::Wipe => { self.clips.retain(|c| c.pinned); self.clips_changed(true); }
             Key::Bells => { self.pop.as_mut().unwrap().card().closing = true; self.toggle_bells(); }
+            Key::Secret => self.paste_key(),
+            Key::Ai => self.ask_ai(),
+            Key::Unlearn => { self.habits.forget(); self.groups = Default::default(); ai::Groups::forget(); ai::tell(tr("Đã xoá", "Cleared").into()); }
             Key::Tray => { self.pop.as_mut().unwrap().card().closing = true; self.show_tray(); }
             Key::File => { self.pop.as_mut().unwrap().card().closing = true; self.setting(26); }
             Key::Quit => self.quit = Some(false),
             _ => {}
         }
+    }
+
+    /// Takes the key from the clipboard, or removes the one that is there. It does not stay in the clipboard history.
+    fn paste_key(&mut self) {
+        if ai::has_key() { ai::drop_key(); return ai::tell(tr("Đã xoá key", "Key removed").into()); }
+        let t = clip::copied(self.main).unwrap_or_default();
+        let Some(k) = ai::find_key(&t) else { return ai::tell(tr("Không thấy key nào trong clipboard", "There is no key in the clipboard").into()) };
+        ai::tell(if ai::keep_key(k) { tr("Sẵn sàng, bấm Phân tích", "Ready, press Sort") } else { tr("Không lưu được key", "The key could not be saved") }.into());
+        let n = self.clips.len();
+        self.clips.retain(|c| !c.body.words().contains(k));
+        if n != self.clips.len() { self.clips_changed(true); }
+    }
+    fn ask_ai(&mut self) {
+        if self.asking { return; }
+        if self.list.is_empty() { return ai::tell(tr("Đang đọc danh sách app, thử lại sau vài giây", "Still reading the apps, try again in a moment").into()); }
+        self.asking = true;
+        ai::tell(tr("Đang phân tích, chừng nửa phút", "Working on it, about half a minute").into());
+        let (out, apps, h, url, model) = (self.out.clone(), self.list.clone(), habit::Habits::parse(&self.habits.to_text()), self.cfg.ai_url.clone(), self.cfg.ai_model.clone());
+        sys::spawn("ai", move || out.send(Res::Groups(ai::sort(&url, &model, &apps, &h))));
     }
 
     /// Says everything anew in the chosen language.
@@ -1147,7 +1186,7 @@ impl Lumen {
         if let Some(p) = &mut self.pad { p.closing = true; return; }
         let s = self.g.s;
         let Ok(h) = window(w!("Launchpad"), TOOL, 0, 0, self.sw, self.sh) else { return };
-        match Pad::new(&self.g, h, self.sw as f32 / s, self.sh as f32 / s, &self.list, &self.imgs) {
+        match Pad::new(&self.g, h, self.sw as f32 / s, self.sh as f32 / s, &self.list, &self.imgs, pad::Plan { order: self.cfg.order, ranks: self.habits.ranks(&self.list), groups: self.groups.clone() }) {
             Ok(p) => {
                 self.pad = Some(p);
                 HURRY.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1617,7 +1656,7 @@ impl Lumen {
                         WM_CLIPBOARDUPDATE => { let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
                         SHOW => if !matches!(self.pop, Some(Pop::Prefs(_))) { self.open_prefs(0) },
-                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_focus(), n if n < 10 => {} n => self.open_prefs(n - 10) },
+                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_focus(), 20 => self.toggle_pad(), n if n < 10 => {} n => self.open_prefs(n - 10) },
                         clip::ALT => self.alt_key(w == 1),
                         TEST_BYE => { self.sham = (w != 0).then_some(w as isize); if l == 1 { self.bye.cover(); } }
                         TEST_TOGGLE => {
@@ -1723,7 +1762,8 @@ impl Lumen {
                     let p = self.pad.as_mut().unwrap();
                     match m {
                         WM_ACTIVATE if w & 0xffff == 0 => self.close_pad(false),
-                        WM_MOUSEMOVE => p.hover(x, y),
+                        WM_MOUSEMOVE => p.hover(&self.g, x, y),
+                        WM_LBUTTONUP if p.tab(x, y).is_some() => { let n = p.tab(x, y).unwrap() as u8; p.order(&self.g, n); self.cfg.order = n; self.cfg.save(); }
                         WM_MOUSEWHEEL => p.wheel((w >> 16) as u16 as i16 as f32 / 120.0),
                         WM_LBUTTONUP => match p.at(x, y).and_then(|n| p.app(n)) { Some(a) => self.start(a), None => self.close_pad(true) },
                         WM_CHAR => {
@@ -1738,6 +1778,7 @@ impl Lumen {
                             VK_ESCAPE => self.close_pad(true),
                             VK_RETURN => if let Some(a) = p.chosen() { self.start(a) },
                             VK_LEFT => p.arrow(-1, 0), VK_RIGHT => p.arrow(1, 0), VK_UP => p.arrow(0, -1), VK_DOWN => p.arrow(0, 1),
+                            VK_TAB => { let n = (p.plan().order + 1) % 3; p.order(&self.g, n); self.cfg.order = n; self.cfg.save(); }
                             _ => {}
                         },
                         _ => {}

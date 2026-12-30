@@ -1,38 +1,70 @@
-//! Launchpad: every app on a frosted full screen, with search as you type.
-use crate::lang::tr;
+//! Launchpad: every app on a frosted full screen, with search as you type. In order of use, in groups, or by name.
+use crate::{ai::Groups, lang::tr};
 use crate::{gfx::*, sys::{fold, App}};
 use std::{collections::HashMap, rc::Rc};
-use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::HWND};
+use windows::{core::*, Foundation::TimeSpan, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::HWND};
 
 const CELL_W: f32 = 132.0;
 const CELL_H: f32 = 122.0;
 const ICON: f32 = 64.0;
-const TOP: f32 = 118.0;
+const TOP: f32 = 124.0;
+const HEAD: f32 = 46.0;
+const TAB: f32 = 82.0;
+
+/// How the apps are laid out: the order chosen, how much each one is used, and the groups.
+#[derive(Clone, Default)]
+pub struct Plan { pub order: u8, pub ranks: Vec<f32>, pub groups: Groups }
+
+type Section = (String, Vec<usize>);
 
 struct Cell { app: App, key: String, v: ContainerVisual, icon: SpriteVisual, loaded: bool }
 
 pub struct Pad {
     pub h: HWND, _t: DesktopWindowTarget, body: ContainerVisual, grid: ContainerVisual, mark: SpriteVisual, field: CompositionDrawingSurface,
-    cells: Vec<Cell>, pub query: String, found: Vec<usize>, sel: usize, cols: usize, w: f32, hgt: f32,
+    cells: Vec<Cell>, pub query: String, found: Vec<usize>, at: Vec<(f32, f32)>, high: f32, heads: ContainerVisual, tabs: CompositionDrawingSurface, remark: SpriteVisual, plan: Plan, over: Option<usize>, glide: ImplicitAnimationCollection, sel: usize, cols: usize, w: f32, hgt: f32,
     t: f32, pub closing: bool, scroll: f32, to: f32,
 }
 
 pub fn icon_px(s: f32) -> i32 { (ICON * s).ceil() as i32 }
 
-/// Matches at the start of a word come first.
-pub fn search(names: &[String], q: &str) -> Vec<usize> {
+/// Matches at the start of a word come first; among equals the one used more.
+pub fn search(names: &[String], q: &str, ranks: &[f32]) -> Vec<usize> {
     let q = fold(q.trim());
     if q.is_empty() { return (0..names.len()).collect(); }
     let mut v: Vec<(u8, usize)> = names.iter().enumerate().filter_map(|(i, n)| {
         let r = if n.starts_with(&q) { 0 } else if n.contains(&format!(" {q}")) { 1 } else if n.contains(&q) { 2 } else { return None };
         Some((r, i))
     }).collect();
-    v.sort();
+    let rank = |i: usize| ranks.get(i).copied().unwrap_or(0.0);
+    v.sort_by(|a, b| a.0.cmp(&b.0).then(rank(b.1).total_cmp(&rank(a.1))).then(a.1.cmp(&b.1)));
     v.into_iter().map(|x| x.1).collect()
 }
 
+/// The apps in sections, each with its title. `keys` come sorted by name; `row` is how many fit side by side.
+pub fn sections(keys: &[String], p: &Plan, row: usize) -> Vec<Section> {
+    let rank = |i: &usize| p.ranks.get(*i).copied().unwrap_or(0.0);
+    let sorted = |mut v: Vec<usize>| { v.sort_by(|a, b| rank(b).total_cmp(&rank(a)).then(a.cmp(b))); v };
+    let all: Vec<usize> = (0..keys.len()).collect();
+    if p.order == 1 && !p.groups.names.is_empty() {
+        let mut v: Vec<Section> = p.groups.names.iter().map(|n| (n.clone(), vec![])).collect();
+        let mut rest = vec![];
+        for i in all { match p.groups.of.get(&keys[i]).and_then(|g| v.get_mut(*g)) { Some(s) => s.1.push(i), None => rest.push(i) } }
+        if !rest.is_empty() { v.push((tr("Chưa chia nhóm", "Not sorted yet").into(), rest)); }
+        return v.into_iter().filter(|s| !s.1.is_empty()).map(|s| (s.0, sorted(s.1))).collect();
+    }
+    let often = sorted(all.iter().copied().filter(|i| rank(i) > 0.0).collect());
+    if p.order == 2 || often.len() < 3 { return vec![(String::new(), if p.order == 2 { all } else { sorted(all) })]; }
+    let often: Vec<usize> = often.into_iter().take(row * 2).collect();
+    let rest = sorted(all.into_iter().filter(|i| !often.contains(i)).collect());
+    let mut v = vec![(tr("Hay dùng lúc này", "Used most around now").into(), often)];
+    if !rest.is_empty() { v.push((tr("Các app khác", "Other apps").into(), rest)); }
+    v
+}
+
+fn tab_names() -> [&'static str; 3] { [tr("Hay dùng", "Most used"), tr("Nhóm AI", "AI groups"), tr("A đến Z", "A to Z")] }
+
 impl Pad {
-    pub fn new(g: &Gfx, h: HWND, w: f32, hgt: f32, apps: &[App], imgs: &HashMap<String, Rc<Image>>) -> Result<Pad> {
+    pub fn new(g: &Gfx, h: HWND, w: f32, hgt: f32, apps: &[App], imgs: &HashMap<String, Rc<Image>>, plan: Plan) -> Result<Pad> {
         let (t, root) = g.target(h)?;
         let c = &g.comp;
         let body = c.CreateContainerVisual()?;
@@ -52,15 +84,33 @@ impl Pad {
         view.Children()?.InsertAtTop(&grid)?;
         let mark = g.sprite(CELL_W - 8.0, CELL_H - 6.0, |c| c.fill(0.0, 0.0, CELL_W - 8.0, CELL_H - 6.0, 16.0, white(0.13)))?;
         grid.Children()?.InsertAtTop(&mark)?;
+        let heads = c.CreateContainerVisual()?;
+        grid.Children()?.InsertAtTop(&heads)?;
+        // whatever gets a new place glides there; the compositor does it by itself
+        let k = c.CreateVector3KeyFrameAnimation()?;
+        k.InsertExpressionKeyFrameWithEasingFunction(1.0, h!("this.FinalValue"), &c.CreateCubicBezierEasingFunction(v2(0.2, 0.9), v2(0.25, 1.0))?)?;
+        k.SetDuration(TimeSpan { duration: 3_400_000 })?;
+        k.SetTarget(h!("Offset"))?;
+        let glide = c.CreateImplicitAnimationCollection()?;
+        glide.Insert(h!("Offset"), &k)?;
+        let tabs = g.surface(3.0 * TAB, 38.0, 1.0, |_| {})?;
+        let tv = c.CreateSpriteVisual()?;
+        tv.SetSize(v2(3.0 * TAB, 38.0))?;
+        tv.SetOffset(v3((w / 2.0).round() + 44.0, 52.0))?;
+        tv.SetBrush(&c.CreateSurfaceBrushWithSurface(&tabs)?)?;
+        body.Children()?.InsertAtTop(&tv)?;
+        let remark = c.CreateSpriteVisual()?;
+        remark.SetOffset(v3(((w - 900.0) / 2.0).round(), 96.0))?;
+        body.Children()?.InsertAtTop(&remark)?;
         let field = g.surface(320.0, 38.0, 1.0, |_| {})?;
         let fv = c.CreateSpriteVisual()?;
         fv.SetSize(v2(320.0, 38.0))?;
-        fv.SetOffset(v3(((w - 320.0) / 2.0).round(), 52.0))?;
+        fv.SetOffset(v3((w / 2.0).round() - 290.0, 52.0))?;
         fv.SetBrush(&c.CreateSurfaceBrushWithSurface(&field)?)?;
         body.Children()?.InsertAtTop(&view)?;
         body.Children()?.InsertAtTop(&fv)?;
         body.SetCenterPoint(v3(w / 2.0, hgt / 2.0))?;
-        let mut p = Pad { h, _t: t, body, grid, mark, field, cells: vec![], query: String::new(), found: vec![], sel: 0, cols: ((w * 0.86 / CELL_W) as usize).clamp(3, 9), w, hgt, t: 0.0, closing: false, scroll: 0.0, to: 0.0 };
+        let mut p = Pad { h, _t: t, body, grid, mark, field, cells: vec![], query: String::new(), found: vec![], at: vec![], high: 0.0, heads, tabs, remark, plan, over: None, glide, sel: 0, cols: ((w * 0.86 / CELL_W) as usize).clamp(3, 9), w, hgt, t: 0.0, closing: false, scroll: 0.0, to: 0.0 };
         for a in apps {
             let v = c.CreateContainerVisual()?;
             let label = g.sprite(CELL_W - 12.0, 20.0, |c| c.text(&a.name, 0.0, 0.0, CELL_W - 12.0, 19.0, 12.5, 500, Align::Center, white(0.96)))?;
@@ -74,6 +124,9 @@ impl Pad {
         }
         for (l, im) in imgs { p.set_icon(g, l, im); }
         p.filter(g);
+        // from now on, not while everything finds its first place
+        for c in &p.cells { c.v.SetImplicitAnimations(&p.glide)?; }
+        p.mark.SetImplicitAnimations(&p.glide)?;
         Ok(p)
     }
 
@@ -85,16 +138,44 @@ impl Pad {
     }
 
     pub fn filter(&mut self, g: &Gfx) {
-        let names: Vec<String> = self.cells.iter().map(|c| c.key.clone()).collect();
-        self.found = search(&names, &self.query);
+        let l = if self.query.trim().is_empty() {
+            let keys: Vec<String> = self.cells.iter().map(|c| c.app.key.clone()).collect();
+            sections(&keys, &self.plan, self.cols)
+        } else {
+            let names: Vec<String> = self.cells.iter().map(|c| c.key.clone()).collect();
+            vec![(String::new(), search(&names, &self.query, &self.plan.ranks))]
+        };
         self.sel = 0;
         (self.to, self.scroll) = (0.0, 0.0);
-        for c in &self.cells { let _ = c.v.SetIsVisible(false); }
-        for (n, &i) in self.found.iter().enumerate() {
-            let (x, y) = self.pos(n);
+        let _ = self.grid.SetOffset(v3(0.0, 0.0));
+        (self.found, self.at, self.high) = (vec![], vec![], 0.0);
+        let _ = self.heads.Children().and_then(|c| c.RemoveAll());
+        let (x0, wide) = (self.left(), self.cols as f32 * CELL_W);
+        for (title, apps) in &l {
+            if !title.is_empty() {
+                let head = g.sprite(wide, HEAD, |c| {
+                    let t = g.measure(title, 15.0, 600);
+                    c.text(title, 14.0, 12.0, wide - 90.0, 22.0, 15.0, 600, Align::Left, white(0.92));
+                    c.text(&apps.len().to_string(), 22.0 + t, 13.0, 50.0, 22.0, 12.0, 500, Align::Left, white(0.42));
+                    c.fill(56.0 + t, 24.0, (wide - 70.0 - t).max(0.0), 0.8, 0.0, white(0.13));
+                });
+                if let Ok(h) = head { let _ = h.SetOffset(v3(x0, self.high)); let _ = self.heads.Children().and_then(|c| c.InsertAtTop(&h)); }
+                self.high += HEAD;
+            }
+            for (n, &i) in apps.iter().enumerate() {
+                self.found.push(i);
+                self.at.push((x0 + (n % self.cols) as f32 * CELL_W, self.high + (n / self.cols) as f32 * CELL_H));
+            }
+            self.high += apps.len().div_ceil(self.cols) as f32 * CELL_H;
+        }
+        let mut seen = vec![false; self.cells.len()];
+        for (&i, &(x, y)) in self.found.iter().zip(&self.at) {
+            seen[i] = true;
             let _ = self.cells[i].v.SetOffset(v3(x, y));
             let _ = self.cells[i].v.SetIsVisible(true);
         }
+        for (c, s) in self.cells.iter().zip(seen) { if !s { let _ = c.v.SetIsVisible(false); } }
+        self.draw_tabs(g);
         let _ = g.redraw(&self.field, g.s, |c| {
             c.fill(0.5, 0.5, 319.0, 37.0, 11.0, white(0.13));
             c.stroke(0.5, 0.5, 319.0, 37.0, 11.0, 1.0, white(0.18));
@@ -105,10 +186,31 @@ impl Pad {
         self.select(0);
     }
 
-    fn pos(&self, n: usize) -> (f32, f32) {
-        (((self.w - self.cols as f32 * CELL_W) / 2.0).round() + (n % self.cols) as f32 * CELL_W, (n / self.cols) as f32 * CELL_H)
+    fn draw_tabs(&self, g: &Gfx) {
+        let _ = g.redraw(&self.tabs, g.s, |c| {
+            c.fill(0.5, 0.5, 3.0 * TAB - 1.0, 37.0, 11.0, white(0.10));
+            for (n, t) in tab_names().iter().enumerate() {
+                let (x, on) = (n as f32 * TAB, n == self.plan.order as usize);
+                if on || self.over == Some(n) { c.fill(x + 3.0, 3.5, TAB - 6.0, 31.0, 9.0, white(if on { 0.24 } else { 0.09 })); }
+                c.text(t, x, 0.0, TAB, 37.0, 12.5, 600, Align::Center, white(if on { 1.0 } else { 0.72 }));
+            }
+        });
+        let note = if self.plan.order != 1 || !self.query.is_empty() { "" } else if self.plan.groups.names.is_empty() { tr("Chưa có nhóm. Vào Cài đặt, mục Sắp xếp app, để nhờ AI chia giúp", "No groups yet. Ask the AI under Settings, Sorting apps") } else { &self.plan.groups.note };
+        let _ = self.remark.SetIsVisible(!note.is_empty());
+        if !note.is_empty() { let _ = g.paint(&self.remark, 900.0, 22.0, 1.0, |c| c.text(note, 0.0, 0.0, 900.0, 21.0, 12.5, 400, Align::Center, white(0.62))); }
     }
-    fn max_scroll(&self) -> f32 { (self.found.len().div_ceil(self.cols) as f32 * CELL_H - (self.hgt - TOP) + 30.0).max(0.0) }
+    pub fn plan(&self) -> &Plan { &self.plan }
+    pub fn order(&mut self, g: &Gfx, n: u8) { if n != self.plan.order { self.plan.order = n; self.query.clear(); self.filter(g); } }
+    pub fn groups(&mut self, g: &Gfx, l: Groups) { self.plan.groups = l; self.filter(g); }
+    /// Which way of sorting lies under the cursor.
+    pub fn tab(&self, x: f32, y: f32) -> Option<usize> {
+        let n = (x - (self.w / 2.0).round() - 44.0) / TAB;
+        ((52.0..90.0).contains(&y) && (0.0..3.0).contains(&n)).then_some(n as usize)
+    }
+
+    fn left(&self) -> f32 { ((self.w - self.cols as f32 * CELL_W) / 2.0).round() }
+    fn pos(&self, n: usize) -> (f32, f32) { self.at.get(n).copied().unwrap_or((self.left(), 0.0)) }
+    fn max_scroll(&self) -> f32 { (self.high - (self.hgt - TOP) + 30.0).max(0.0) }
     fn select(&mut self, n: usize) {
         self.sel = n;
         let _ = self.mark.SetIsVisible(n < self.found.len());
@@ -118,7 +220,7 @@ impl Pad {
     pub fn wheel(&mut self, d: f32) { self.to = (self.to - d * CELL_H).clamp(0.0, self.max_scroll()); }
     pub fn arrow(&mut self, dx: i32, dy: i32) {
         if self.found.is_empty() { return; }
-        let n = (self.sel as i32 + dx + dy * self.cols as i32).clamp(0, self.found.len() as i32 - 1) as usize;
+        let n = step_to(&self.at, self.sel, dx, dy);
         self.select(n);
         let y = self.pos(n).1;
         let view = self.hgt - TOP - 20.0;
@@ -126,12 +228,14 @@ impl Pad {
     }
     pub fn at(&self, x: f32, y: f32) -> Option<usize> {
         if y < TOP { return None; }
-        let (x0, y0) = (self.pos(0).0, y - TOP + self.scroll);
-        if x < x0 || x >= x0 + self.cols as f32 * CELL_W { return None; }
-        let n = (y0 / CELL_H) as usize * self.cols + ((x - x0) / CELL_W) as usize;
-        (n < self.found.len()).then_some(n)
+        let y = y - TOP + self.scroll;
+        self.at.iter().position(|c| (c.0..c.0 + CELL_W).contains(&x) && (c.1..c.1 + CELL_H).contains(&y))
     }
-    pub fn hover(&mut self, x: f32, y: f32) { if let Some(n) = self.at(x, y) { if n != self.sel { self.select(n); } } }
+    pub fn hover(&mut self, g: &Gfx, x: f32, y: f32) {
+        let t = self.tab(x, y);
+        if t != self.over { self.over = t; self.draw_tabs(g); }
+        if let Some(n) = self.at(x, y) { if n != self.sel { self.select(n); } }
+    }
     pub fn app(&self, n: usize) -> Option<App> { self.found.get(n).map(|&i| self.cells[i].app.clone()) }
     pub fn chosen(&self) -> Option<App> { self.app(self.sel) }
 
@@ -157,14 +261,51 @@ impl Pad {
     }
 }
 
+/// From one app to the next; up and down go to the nearest row, also into another section.
+fn step_to(at: &[(f32, f32)], n: usize, dx: i32, dy: i32) -> usize {
+    if at.is_empty() { return 0; }
+    if dy == 0 { return (n as i32 + dx).clamp(0, at.len() as i32 - 1) as usize; }
+    let me = at[n.min(at.len() - 1)];
+    let far = |c: &(f32, f32)| (c.1 - me.1) * dy as f32;
+    let Some(row) = at.iter().filter(|c| far(c) > 1.0).min_by(|a, b| far(a).total_cmp(&far(b))).map(|c| c.1) else { return n };
+    (0..at.len()).filter(|&i| at[i].1 == row).min_by(|&a, &b| (at[a].0 - me.0).abs().total_cmp(&(at[b].0 - me.0).abs())).unwrap_or(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn search_ranks_starts_first() {
         let n: Vec<String> = ["google chrome", "visual studio code", "chrome remote desktop", "synchromesh", "cai dat"].map(String::from).to_vec();
-        assert_eq!(search(&n, "Chrom"), vec![2, 0, 3]);
-        assert_eq!(search(&n, "cài"), vec![4]);
-        assert_eq!(search(&n, " ").len(), 5);
+        assert_eq!(search(&n, "Chrom", &[]), vec![2, 0, 3]);
+        assert_eq!(search(&n, "cài", &[]), vec![4]);
+        assert_eq!(search(&n, " ", &[]).len(), 5);
+        assert_eq!(search(&n, "c", &[0.0, 0.0, 0.0, 0.0, 9.0])[0], 4);
+    }
+    #[test]
+    fn every_app_has_one_place_whatever_the_order() {
+        let keys: Vec<String> = (0..30).map(|n| format!("k{n}")).collect();
+        let mut p = Plan { ranks: vec![0.0; 30], ..Default::default() };
+        for i in [3, 7, 9, 20] { p.ranks[i] = i as f32; }
+        p.groups.names = vec!["A".into(), "Empty".into(), "B".into()];
+        for (k, g) in [("k7", 0), ("k9", 0), ("k1", 2), ("gone", 1)] { p.groups.of.insert(k.into(), g); }
+        for order in 0..3 {
+            p.order = order;
+            let l = sections(&keys, &p, 8);
+            let mut all: Vec<usize> = l.iter().flat_map(|s| s.1.clone()).collect();
+            all.sort();
+            assert_eq!(all, (0..30).collect::<Vec<_>>(), "{order}");
+            assert!(l.iter().all(|s| !s.1.is_empty()));
+        }
+        p.order = 0;
+        assert_eq!(sections(&keys, &p, 8)[0].1, vec![20, 9, 7, 3]);
+        p.order = 1;
+        assert_eq!(sections(&keys, &p, 8)[0].1, vec![9, 7]);
+    }
+    #[test]
+    fn arrows_cross_sections() {
+        let at = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.0, 168.0), (1.0, 168.0)];
+        assert_eq!((step_to(&at, 2, 0, 1), step_to(&at, 3, 0, -1), step_to(&at, 4, 0, 1), step_to(&at, 2, 1, 0), step_to(&at, 0, -1, 0)), (4, 0, 4, 3, 0));
+        assert_eq!(step_to(&[], 0, 0, 1), 0);
     }
 }
