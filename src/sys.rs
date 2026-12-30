@@ -197,6 +197,16 @@ pub fn activate(h: HWND) {
 }
 
 /// A thread with a name, so that tools can tell which one is busy.
+/// COM for a worker. The shared apartment is held for good: when its last thread left, Windows took it down
+/// under whoever was still using it.
+pub fn com() {
+    static HOLD: std::sync::Once = std::sync::Once::new();
+    unsafe {
+        HOLD.call_once(|| { let _ = windows::Win32::System::Com::CoIncrementMTAUsage(); });
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+}
+
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) { let _ = std::thread::Builder::new().name(name.into()).spawn(f); }
 
 /// Takes the keyboard also when Windows would rather leave it where it is.

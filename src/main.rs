@@ -91,7 +91,7 @@ impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) 
 
 /// Radios, brightness and music. Starts with the first use and sleeps whenever the control center is closed.
 fn devices(rx: Receiver<device::Ask>, out: Out) {
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    crate::sys::com();
     let mut song = None;
     while let Ok(mut a) = rx.recv() {
         // a slider sends many values; only the newest counts
@@ -635,7 +635,7 @@ impl Lumen {
         // the measuring thread lives as long as the card
         let ((tx, rx), out) = (channel::<()>(), self.out.clone());
         sys::spawn("meter", move || { let mut m = ram::Meter::default(); out.send(Res::Tasks(m.read())); std::thread::sleep(Duration::from_millis(350)); out.send(Res::Tasks(m.read()));
-            unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+            crate::sys::com();
             let (mut fans, f) = fan::Reader::find();
             out.send(Res::Fans(f));
             for _ in rx { out.send(Res::Tasks(m.read())); out.send(Res::Fans(fans.read())); } });
@@ -718,11 +718,11 @@ impl Lumen {
         }
         self.island.quiet(self.focus.as_ref().map(|f| (f.left(), f.span)));
     }
-    fn end_focus(&mut self) { if let Some(f) = self.focus.take() { sys::spawn("job", move || { unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); } f.stop(); }); } self.island.quiet(None); }
+    fn end_focus(&mut self) { if let Some(f) = self.focus.take() { sys::spawn("job", move || { crate::sys::com(); f.stop(); }); } self.island.quiet(None); }
     fn toggle_focus(&mut self) {
         if self.focus.is_some() { self.end_focus(); return self.island.say(tr("Đã dừng tập trung", "Focus stopped").into(), tr("Thông báo đã bật lại", "Notifications are back").into()); }
         let (out, n) = (self.out.clone(), self.cfg.focus);
-        sys::spawn("job", move || { unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); } out.send(Res::Focus(focus::Focus::start(n))); });
+        sys::spawn("job", move || { crate::sys::com(); out.send(Res::Focus(focus::Focus::start(n))); });
     }
 
     /// Starts or stops listening for music, as the settings say.
@@ -1853,7 +1853,7 @@ fn main() {
         Some("--ram-test") => return ram_test(a.get(1).map(String::as_str) == Some("auto")),
         #[cfg(debug_assertions)]
         Some("--devices") => {
-            unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+            crate::sys::com();
             let t = Instant::now();
             let (s, c) = device::run(device::Ask::Read, &None);
             let ms = t.elapsed().as_millis();

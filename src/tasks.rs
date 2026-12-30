@@ -140,12 +140,12 @@ impl Tasks {
                 c.fill(x, 48.0, wide, 58.0, 13.0, white(0.07));
                 c.text(if fans.is_empty() { "GPU" } else { tr("Quạt", "Fans") }, x + 13.0, 53.0, 50.0, 18.0, 11.5, 600, Align::Left, white(0.6));
                 if fans.is_empty() { if let Some(d) = gpu { c.text(&format!("{d}°C"), x + 13.0, 69.0, wide - 20.0, 30.0, 21.0, 700, Align::Left, warm(d)); } }
-                else { c.text(tr("vòng/phút", "rpm"), x + 50.0, 53.0, wide - 61.0, 18.0, 9.5, 500, Align::Right, white(0.42)); }
+                else { c.text(if fans.iter().all(|f| f.1 == 0) { tr("đứng yên", "standing still") } else { tr("vòng/phút", "rpm") }, x + 50.0, 53.0, wide - 61.0, 18.0, 9.5, 500, Align::Right, white(0.42)); }
                 for (n, (name, v)) in fans.iter().enumerate() {
-                    let t = if *v == 0 { tr("Nghỉ", "Off").into() } else if *v < 1000 { v.to_string() } else { say!("{}.{:03}", "{},{:03}", v / 1000, v % 1000) };
+                    let t = if *v < 1000 { v.to_string() } else { say!("{}.{:03}", "{},{:03}", v / 1000, v % 1000) };
                     if one { c.text(&t, x + 13.0, 69.0, wide - 20.0, 30.0, 21.0, 700, Align::Left, WHITE); continue; }
                     let x = x + 13.0 + n as f32 * (wide / 2.0 - 4.0);
-                    c.text(&t, x, 69.0, 52.0, 19.0, 14.0, 700, Align::Left, white(if *v == 0 { 0.6 } else { 1.0 }));
+                    c.text(&t, x, 69.0, 52.0, 19.0, 14.0, 700, Align::Left, WHITE);
                     c.text(&match gpu { Some(d) if name == "GPU" => format!("GPU {d}°"), _ => name.clone() }, x, 86.0, 52.0, 14.0, 9.5, 600, Align::Left, white(0.48));
                 }
             }

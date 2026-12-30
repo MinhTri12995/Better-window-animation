@@ -184,7 +184,7 @@ mod tests {
     /// The road to WMI itself, with something every Windows can answer.
     #[test]
     fn wmi_answers() {
-        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        crate::sys::com();
         assert!(connect(r"root\not there").is_none());
         let s = connect(r"root\cimv2").unwrap();
         let v = query(&s, "SELECT Name, NumberOfLogicalProcessors FROM Win32_ComputerSystem", "NumberOfLogicalProcessors");

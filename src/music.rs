@@ -1,7 +1,7 @@
 //! Listens for music. Windows tells when a song starts, changes or stops, so nothing here runs in between.
 use crate::{control::Song, device, gfx::Image};
 use std::{sync::mpsc::*, time::Duration};
-use windows::{Foundation::TypedEventHandler, Media::Control::*, Win32::System::Com::*};
+use windows::{Foundation::TypedEventHandler, Media::Control::*};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Ask { Look, Prev, Play, Next, Stop }
@@ -15,7 +15,7 @@ fn pick(m: &GlobalSystemMediaTransportControlsSessionManager, all: &[Session]) -
 }
 
 pub fn run(tx: Sender<Ask>, rx: Receiver<Ask>, out: impl Fn(Option<Song>, Option<Option<Image>>)) {
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    crate::sys::com();
     let Some(m) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok().and_then(|o| o.join().ok()) else { return };
     let (a, b) = (tx.clone(), tx.clone());
     let one = m.SessionsChanged(&TypedEventHandler::new(move |_, _| { let _ = a.send(Ask::Look); Ok(()) }));

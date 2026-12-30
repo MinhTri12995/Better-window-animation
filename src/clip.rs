@@ -251,7 +251,7 @@ pub enum Got { All(Vec<Clip>), New(Clip), Ready(bool) }
 
 /// `owner` is the window that asks for the clipboard; Windows wants one.
 pub fn run(owner: isize, rx: Receiver<Ask>, out: impl Fn(Got)) {
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    crate::sys::com();
     let h = HWND(owner as _);
     let Ok(f) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }) else { return };
     let index = || config::dir().join("clips.dat");

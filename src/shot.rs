@@ -119,7 +119,7 @@ pub fn pixels(f: &IWICImagingFactory, i: &IWICBitmapSource) -> Option<Image> {
 }
 
 pub fn run(rx: Receiver<Ask>) {
-    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    crate::sys::com();
     let Ok(f) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }) else { return };
     let mut all: HashMap<isize, Shot> = HashMap::new();
     'next: for a in rx {
@@ -200,7 +200,7 @@ mod tests {
     }
     #[test]
     fn pictures_survive_packing() {
-        unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+        crate::sys::com();
         let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.unwrap();
         let px: Vec<u8> = (0..320 * 200).flat_map(|n| [(n % 320 / 2) as u8, (n / 320) as u8, 120, 255]).collect();
         let i = Image { w: 320, h: 200, px };
