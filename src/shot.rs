@@ -3,7 +3,7 @@
 //! until then Windows shows an empty grey pane. The picture stands in for it. Pictures live in memory only and are never written anywhere.
 use crate::{gfx::Image, sys};
 use std::{collections::HashMap, sync::mpsc::*, time::{Duration, Instant}};
-use windows::Win32::{Foundation::*, Graphics::{Gdi::*, Imaging::*}, Storage::Xps::*, System::Com::{StructuredStorage::CreateStreamOnHGlobal, *}, UI::WindowsAndMessaging::*};
+use windows::Win32::{Foundation::*, Graphics::{Gdi::*, Imaging::*}, Storage::Xps::*, System::Com::{StructuredStorage::CreateStreamOnHGlobal, *}, UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*}};
 
 const KEEP: usize = 14;
 const NX: usize = 48;
@@ -12,6 +12,8 @@ const NY: usize = 32;
 pub enum Ask {
     /// Picture this window now. The sender hears when it is done.
     Take(isize, Sender<()>),
+    /// Just the picture, as it is.
+    Now(isize, Box<dyn FnOnce(Option<Image>) + Send>),
     /// Keep a picture for later unless there is a fresh one.
     Refresh(isize),
     /// Give me the picture. For a window that is only covered: just if it has dropped its content, as browsers do then.
@@ -41,6 +43,23 @@ fn capture(h: HWND) -> Option<Image> {
             // 2: PW_RENDERFULLCONTENT, the only way that also works for browsers and store apps
             if PrintWindow(h, dc, PRINT_WINDOW_FLAGS(2)).as_bool() && !IsIconic(h).as_bool() {
                 let _ = GdiFlush();
+                // an old program that knows nothing of scaling paints small, and Windows enlarges it on the screen only
+                let (own, real) = (GetDpiForWindow(h) as i32, (sys::scale() * 96.0).round() as i32);
+                if own > 0 && own < real {
+                    let (sw, sh) = (w * own / real, hh * own / real);
+                    let tmp = CreateCompatibleDC(None);
+                    let mut from = std::ptr::null_mut();
+                    if let Ok(t) = CreateDIBSection(Some(tmp), &bi, DIB_RGB_COLORS, &mut from, None, 0) {
+                        let was = SelectObject(tmp, t.into());
+                        std::ptr::copy_nonoverlapping(bits as *const u8, from as *mut u8, (w * hh * 4) as usize);
+                        SetStretchBltMode(dc, HALFTONE);
+                        let _ = StretchBlt(dc, 0, 0, w, hh, Some(tmp), 0, 0, sw, sh, SRCCOPY);
+                        let _ = GdiFlush();
+                        SelectObject(tmp, was);
+                        let _ = DeleteObject(t.into());
+                    }
+                    let _ = DeleteDC(tmp);
+                }
                 let all = std::slice::from_raw_parts(bits as *const u8, (w * hh * 4) as usize);
                 let (dx, dy) = ((f.left - r.left).max(0) as usize, (f.top - r.top).max(0) as usize);
                 let (fw, fh) = ((fw as usize).min(w as usize - dx), (fh as usize).min(hh as usize - dy));
@@ -130,6 +149,7 @@ pub fn run(rx: Receiver<Ask>) {
                 let _ = done.send(());
                 if let Some(i) = i { keep(&f, &mut all, h, &i); }
             }
+            Ask::Now(h, to) => to(capture(HWND(h as _))),
             Ask::Refresh(h) => if all.get(&h).is_none_or(|s| s.at.elapsed() > Duration::from_secs(60)) { if let Some(i) = capture(HWND(h as _)) { keep(&f, &mut all, h, &i); } },
             Ask::Load(h, to) => {
                 let blank = unsafe { IsIconic(HWND(h as _)).as_bool() } || all.contains_key(&h) && capture(HWND(h as _)).is_some_and(|i| variety(&grid(&i)) < 4);

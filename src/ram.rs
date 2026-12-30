@@ -77,7 +77,15 @@ fn path_of(p: &Proc) -> String {
 fn shown() -> Vec<String> { sys::app_windows().into_iter().filter_map(|h| sys::proc_path(sys::pid_of(h))).map(|p| sys::file_name(&p)).filter(|n| n != "applicationframehost.exe").collect() }
 
 /// A name for what has no file one could ask.
-fn bare(exe: &str) -> String { if exe == "memory compression" { tr("Bộ nhớ nén của Windows", "Compressed by Windows").into() } else { exe.trim_end_matches(".exe").into() } }
+fn bare(exe: &str) -> String {
+    match exe {
+        "memory compression" => tr("Bộ nhớ nén của Windows", "Compressed by Windows").into(),
+        "svchost.exe" => tr("Dịch vụ của Windows", "Windows services").into(),
+        "dwm.exe" => tr("Phần vẽ màn hình của Windows", "Windows screen drawing").into(),
+        "msmpeng.exe" => tr("Chống virus của Windows", "Windows antivirus").into(),
+        _ => exe.trim_end_matches(".exe").into(),
+    }
+}
 
 /// One program with all its processes. `cpu` is in percent of the whole processor.
 #[derive(Clone, PartialEq, Debug)]

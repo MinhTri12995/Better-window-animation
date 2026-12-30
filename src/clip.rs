@@ -294,13 +294,20 @@ pub fn run(owner: isize, rx: Receiver<Ask>, out: impl Fn(Got)) {
 pub static KEY: AtomicBool = AtomicBool::new(false);
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 pub const OPEN: u32 = WM_APP + 10;
+/// Alt went down (0) or F4 with it (1): the front window may be about to close.
+pub const ALT: u32 = WM_APP + 14;
 
 unsafe extern "system" fn hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     static HELD: AtomicBool = AtomicBool::new(false);
     if n == 0 {
         let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+        let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+        // one message for a press, however long it is held; both keys go on to the program
+        static ALT_DOWN: AtomicBool = AtomicBool::new(false);
+        let v = VIRTUAL_KEY(k.vkCode as u16);
+        if matches!(v, VK_LMENU | VK_MENU) { if ALT_DOWN.swap(down, Relaxed) != down && down { let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as _)), ALT, WPARAM(0), LPARAM(0)); } }
+        else if v == VK_F4 && down && ALT_DOWN.load(Relaxed) { let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as _)), ALT, WPARAM(1), LPARAM(0)); }
         if k.vkCode == VK_V.0 as u32 {
-            let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let on = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
             if !down && HELD.swap(false, Relaxed) { return LRESULT(1); }
             if down && HELD.load(Relaxed) { return LRESULT(1); }

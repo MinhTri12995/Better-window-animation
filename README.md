@@ -8,6 +8,7 @@ A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in 
 
 - **Dock**: icons grow under the cursor, drag to reorder, hides while you work and returns when the mouse touches the bottom edge.
 - **Minimize and restore**: windows fly into their dock icon. On the way back, a picture of the window flies out at once and covers for the app until it has drawn itself. The picture stays in memory and is never written to disk.
+- **Slow, soft closing**: a window you close with its X, Alt+F4 or the dock sinks back a little and dissolves in 0.6 seconds. The screen compositor plays it, so a busy app cannot make it stutter. It can be switched off under Effects.
 - **Any refresh rate**: motion runs at the same speed on every screen, whatever its Hz.
 - **Menu bar**: the app in front, RAM, CPU, clipboard, alarms, volume, network, battery, clock. Hide what you don't need.
 - **Dynamic Island**: shows in the middle of the menu bar while music plays, with the cover and bars in its colour. Click it for previous, pause and next.
@@ -79,7 +80,7 @@ cargo build --release
 | `fan.rs` | temperature and fan speed, maker by maker |
 | `tasks.rs`, `ram.rs`, `startup.rs` | tasks, measuring and cleaning memory, startup apps |
 | `alarm.rs`, `bells.rs`, `calendar.rs` | alarms and the sentences they understand, calendar |
-| `genie.rs`, `flight.rs`, `shot.rs` | windows flying in and out |
+| `genie.rs`, `flight.rs`, `bye.rs`, `shot.rs` | windows flying in and out, and closing softly |
 | `prefs.rs`, `config.rs`, `lang.rs`, `install.rs` | settings, languages, installing |
 | `sys.rs` | everything asked of Windows |
 
