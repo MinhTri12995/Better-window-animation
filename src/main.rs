@@ -1841,7 +1841,9 @@ pub fn quit_running() {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().skip(1).collect();
+    let mut a: Vec<String> = std::env::args().skip(1).collect();
+    // the download is this same program under the name "Lumen-Setup"
+    if a.is_empty() && std::env::current_exe().is_ok_and(|e| install::is_setup(&e)) { a.push("--install".into()); }
     unsafe { let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
     let com = || unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); };
     match a.first().map(String::as_str) {

@@ -35,8 +35,14 @@ Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lạ
 
 ## Cài đặt
 
+**[Tải Lumen-Setup.exe](https://github.com/MinhTri12995/lumen/releases/latest/download/Lumen-Setup.exe)** rồi mở lên là xong. Lumen cài cho người dùng hiện tại, không cần quyền quản trị, tự chạy cùng Windows và ẩn taskbar của Windows trong lúc chạy. Muốn gỡ thì vào Cài đặt Windows, mục Ứng dụng.
+
+File chưa có chữ ký số nên lần đầu Windows có thể hiện "Windows đã bảo vệ PC của bạn". Mỗi bản phát hành có ghi mã SHA-256 để bạn đối chiếu, hoặc bạn tự build theo phần bên dưới.
+
+Dùng từ terminal:
+
 ```powershell
-lumen.exe --install     # cài cho người dùng hiện tại, không cần quyền quản trị
+lumen.exe --install     # cài
 lumen.exe --uninstall   # gỡ
 lumen.exe --quit        # thoát, trả lại taskbar của Windows
 lumen.exe --restore     # hiện lại taskbar nếu có sự cố
@@ -78,6 +84,10 @@ cargo build --release
 | `install.rs`, `config.rs` | cài đặt, gỡ, file cấu hình |
 
 Lumen vẽ bằng CPU nên không đánh thức card đồ hoạ rời. Một tiến trình nhỏ đi kèm sẽ trả lại taskbar của Windows nếu Lumen gặp sự cố.
+
+## Góp ý
+
+Bạn thấy gì ổn, gì chưa ổn, thiếu gì thì viết trong [Issues](https://github.com/MinhTri12995/lumen/issues), và cứ chia sẻ Lumen cho mọi người. Dự án không nhận đóng góp code (pull request). Bạn vẫn được tự sửa bản của mình.
 
 ## Ai làm
 

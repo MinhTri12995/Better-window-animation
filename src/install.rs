@@ -9,6 +9,9 @@ const KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lum
 fn home() -> PathBuf { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join(r"Programs\Lumen") }
 fn link() -> PathBuf { PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join(r"Microsoft\Windows\Start Menu\Programs\Lumen.lnk") }
 
+/// Also "Lumen-Setup (1).exe", as a browser names a second download.
+pub fn is_setup(exe: &std::path::Path) -> bool { exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with("lumen-setup")) }
+
 pub fn install() {
     quit_running();
     let to = home().join("lumen.exe");
@@ -41,4 +44,14 @@ pub fn uninstall(quiet: bool) {
     // the program cannot delete itself while it runs
     let h = home();
     let _ = Command::new("cmd").raw_arg(format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", h.join("lumen.exe").display(), h.display())).creation_flags(0x0800_0000).spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn knows_the_download_by_its_name() {
+        let is = |p: &str| super::is_setup(std::path::Path::new(p));
+        assert!(is(r"C:\d\Lumen-Setup.exe") && is(r"C:\d\lumen-setup (1).exe"));
+        assert!(!is(r"C:\d\lumen.exe") && !is(r"C:\Lumen-Setup\lumen.exe"));
+    }
 }

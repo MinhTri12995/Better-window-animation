@@ -34,10 +34,14 @@ Startup switches are the same ones Task Manager uses and can be turned back on a
 
 ## Install
 
-Build it (below), then:
+**[Download Lumen-Setup.exe](https://github.com/MinhTri12995/lumen/releases/latest/download/Lumen-Setup.exe)** and open it. It installs for the current user, without administrator rights, starts with Windows and hides the Windows taskbar while it runs. Remove it under Windows Settings, Apps.
+
+The file is not signed, so Windows may show "Windows protected your PC" the first time. Each release lists the SHA-256 of its file for you to compare, or build it yourself (below).
+
+From a terminal:
 
 ```powershell
-lumen.exe --install     # for the current user, no administrator rights
+lumen.exe --install
 lumen.exe --uninstall
 lumen.exe --quit        # quits and brings the Windows taskbar back
 lumen.exe --restore     # shows the taskbar again if something went wrong
@@ -78,6 +82,10 @@ cargo build --release
 | `genie.rs`, `flight.rs`, `shot.rs` | windows flying in and out |
 | `prefs.rs`, `config.rs`, `lang.rs`, `install.rs` | settings, languages, installing |
 | `sys.rs` | everything asked of Windows |
+
+## Comments
+
+Tell us what works, what doesn't and what you miss in [Issues](https://github.com/MinhTri12995/lumen/issues), and share Lumen with anyone. Code contributions (pull requests) are not accepted. You are free to change your own copy.
 
 ## Who made it
 

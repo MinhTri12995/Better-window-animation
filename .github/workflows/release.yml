@@ -1,0 +1,21 @@
+# A tag such as v0.1.0 builds Lumen from this source on GitHub's own machine and publishes the download.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal; rustup default stable-x86_64-pc-windows-gnu
+      - run: ./tools/release.ps1 | Tee-Object sum.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sum = (Get-Content sum.txt | Select-String 'Lumen-Setup.exe$').Line
+          if (-not $sum) { exit 1 }
+          (Get-Content .github/release.md -Raw) + "`n``````text`nSHA-256  $sum`n``````" | Set-Content notes.md
+          gh release create $env:GITHUB_REF_NAME target/publish/Lumen-Setup.exe --title "Lumen $env:GITHUB_REF_NAME" --notes-file notes.md
