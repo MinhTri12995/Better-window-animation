@@ -22,7 +22,7 @@ pub struct Line { title: String, path: String, sub: String, cpu: u16, ram: Strin
 
 pub struct Tasks {
     pub card: Card, pub query: String, pub over: Option<Act>, pub dirty: bool, all: Vec<Task>, order: Vec<String>, pub sel: Option<String>,
-    background: bool, by_ram: bool, rows: Rows<String, Line>, hist: Vec<(f32, f32)>, pub sure: bool, pub note: String,
+    background: bool, by_ram: bool, rows: Rows<String, Line>, hist: Vec<(f32, f32)>, pub sure: bool, pub note: String, air: crate::fan::Air,
 }
 
 /// The programs to list, in order. The usual list holds what has a window and what works or weighs in the background.
@@ -40,7 +40,7 @@ impl Tasks {
         let card = Card::sized(g, h, W, H, x)?;
         let rows = Rows::new(g, M + X - 6.0, M + LIST, IN + 12.0, VIEW)?;
         card.body.Children()?.InsertAtTop(&rows.area)?;
-        Ok(Tasks { card, query: String::new(), over: None, dirty: true, all: vec![], order: vec![], sel: None, background: false, by_ram: true, rows, hist: vec![], sure: false, note: String::new() })
+        Ok(Tasks { card, query: String::new(), over: None, dirty: true, all: vec![], order: vec![], sel: None, background: false, by_ram: true, rows, hist: vec![], sure: false, note: String::new(), air: Default::default() })
     }
     pub fn feed(&mut self, all: Vec<Task>, cpu: f32, ram: f32) {
         self.all = all;
@@ -48,6 +48,7 @@ impl Tasks {
         if self.hist.len() > 60 { self.hist.remove(0); }
         self.sort(false);
     }
+    pub fn air(&mut self, a: crate::fan::Air) { if self.air != a { (self.air, self.dirty) = (a, true); } }
     /// While the cursor is over the list nothing changes places, so a click lands on the row it was meant for.
     fn sort(&mut self, now: bool) {
         let new = pick(&self.all, self.background, self.by_ram, &self.query);
@@ -114,16 +115,38 @@ impl Tasks {
             c.text(tr("Tác vụ", "Tasks"), X + 2.0, 9.0, 160.0, 32.0, 18.0, 700, Align::Left, WHITE);
             if self.over == Some(Act::Windows) { c.fill(W - X - 104.0, 12.0, 104.0, 27.0, 9.0, white(0.12)); }
             c.text(tr("Bản của Windows", "Windows version"), W - X - 104.0, 12.0, 104.0, 26.0, 11.5, 500, Align::Center, white(0.6));
+            // a third tile only where the machine tells how its fans turn
+            let (fans, gpu) = (&self.air.fans, self.air.gpu);
+            let tiles = if fans.is_empty() && gpu.is_none() { 2.0 } else { 3.0 };
+            // calm, then amber, then red
+            let warm = |t: u32| if t >= 92 { [1.0, 0.45, 0.4, 1.0] } else if t >= 80 { [1.0, 0.75, 0.35, 1.0] } else { white(0.85) };
+            let wide = (IN - 10.0 * (tiles - 1.0)) / tiles;
             for (n, (t, v, k)) in [("CPU", now.0, BLUE), ("RAM", now.1, [0.66, 0.52, 1.0, 1.0])].into_iter().enumerate() {
-                let (x, w) = (X + n as f32 * (IN / 2.0 + 5.0), IN / 2.0 - 5.0);
+                let (x, w) = (X + n as f32 * (wide + 10.0), wide);
                 c.fill(x, 48.0, w, 58.0, 13.0, white(0.07));
                 c.text(t, x + 13.0, 53.0, 60.0, 18.0, 11.5, 600, Align::Left, white(0.6));
                 c.text(&format!("{:.0}%", v * 100.0), x + 13.0, 69.0, 70.0, 30.0, 21.0, 700, Align::Left, WHITE);
-                let step = (w - 88.0) / 40.0;
-                for (i, h) in self.hist.iter().rev().take(40).enumerate() {
+                if let (0, Some(d)) = (n, self.air.cpu) { c.text(&format!("{d}°C"), x + 41.0, 53.0, 36.0, 18.0, 11.5, 600, Align::Left, warm(d)); }
+                let bars = if tiles == 2.0 { 40 } else { 16 };
+                let step = (w - if tiles == 2.0 { 88.0 } else { 86.0 }) / bars as f32;
+                for (i, h) in self.hist.iter().rev().take(bars).enumerate() {
                     let v = if n == 0 { h.0 } else { h.1 };
                     let t = (v * 40.0).clamp(2.0, 40.0);
                     c.fill(x + w - 12.0 - (i + 1) as f32 * step, 98.0 - t, step - 0.9, t, 1.0, [k[0], k[1], k[2], 0.9 - i as f32 * 0.016]);
+                }
+            }
+            if tiles == 3.0 {
+                let (x, one) = (X + 2.0 * (wide + 10.0), fans.len() == 1);
+                c.fill(x, 48.0, wide, 58.0, 13.0, white(0.07));
+                c.text(if fans.is_empty() { "GPU" } else { tr("Quạt", "Fans") }, x + 13.0, 53.0, 50.0, 18.0, 11.5, 600, Align::Left, white(0.6));
+                if fans.is_empty() { if let Some(d) = gpu { c.text(&format!("{d}°C"), x + 13.0, 69.0, wide - 20.0, 30.0, 21.0, 700, Align::Left, warm(d)); } }
+                else { c.text(tr("vòng/phút", "rpm"), x + 50.0, 53.0, wide - 61.0, 18.0, 9.5, 500, Align::Right, white(0.42)); }
+                for (n, (name, v)) in fans.iter().enumerate() {
+                    let t = if *v == 0 { tr("Nghỉ", "Off").into() } else if *v < 1000 { v.to_string() } else { say!("{}.{:03}", "{},{:03}", v / 1000, v % 1000) };
+                    if one { c.text(&t, x + 13.0, 69.0, wide - 20.0, 30.0, 21.0, 700, Align::Left, WHITE); continue; }
+                    let x = x + 13.0 + n as f32 * (wide / 2.0 - 4.0);
+                    c.text(&t, x, 69.0, 52.0, 19.0, 14.0, 700, Align::Left, white(if *v == 0 { 0.6 } else { 1.0 }));
+                    c.text(&match gpu { Some(d) if name == "GPU" => format!("GPU {d}°"), _ => name.clone() }, x, 86.0, 52.0, 14.0, 9.5, 600, Align::Left, white(0.48));
                 }
             }
             c.fill(X, 116.0, IN - 160.0, 34.0, 11.0, white(0.09));

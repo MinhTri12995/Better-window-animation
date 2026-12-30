@@ -14,6 +14,7 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 - **Tập trung**: 30 phút không có thông báo của Windows, đếm ngược ngay trên đảo. Hết giờ thông báo tự bật lại, kể cả khi Lumen bị lỗi giữa chừng. Báo thức của bạn vẫn reo. App tự vẽ thông báo riêng thì không chặn được.
 - **Clipboard**: Win+V mở lịch sử chữ, ảnh, liên kết và tệp. Tìm không cần dấu, ghim, bấm để dán. Bỏ qua mật khẩu mà app đánh dấu riêng tư. Lịch sử lưu trên máy có mã hoá.
 - **Tác vụ**: CPU và RAM của từng app, đóng, tắt hẳn hoặc dọn riêng.
+- **Nhiệt độ và tốc độ quạt**: bấm CPU để xem. Nhiệt độ lấy từ cảm biến của bo mạch qua Windows, card đồ hoạ rời thì qua driver của nó. Quạt tự đọc được trên laptop ASUS. Có sẵn đường đọc cho máy HP dòng doanh nghiệp, Dell có cài Dell Command Monitor, và mọi máy đang chạy LibreHardwareMonitor hoặc OpenHardwareMonitor, nhưng mới thử thật trên ASUS. Máy nào không cho đọc thì mục này không hiện.
 - **Báo thức, nhắc hẹn, đếm ngược**: gõ một câu như "mai 9h họp nhóm" hay "20 phút nữa lấy đồ". Máy tắt thì không reo được, Lumen báo lại khi máy mở.
 - **Bảng cài đặt**: bảy trang, đổi gì thấy ngay.
 - **Hai ngôn ngữ**: tiếng Việt và tiếng Anh, đổi ngay trong Cài đặt, mục Chung. Ô báo thức hiểu cả hai.
@@ -62,6 +63,7 @@ cargo build --release
 | `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
 | `clip.rs`, `clips.rs` | lịch sử clipboard và bảng của nó |
 | `island.rs`, `music.rs`, `focus.rs` | Dynamic Island, nhạc đang phát, giờ tập trung |
+| `fan.rs` | nhiệt độ và tốc độ quạt, theo từng hãng |
 | `tasks.rs`, `rows.rs` | trình quản lý tác vụ, danh sách có chuyển động |
 | `alarm.rs`, `bells.rs` | báo thức: hiểu câu gõ vào, hẹn giờ; bảng và thông báo |
 | `prefs.rs`, `menu.rs` | bảng cài đặt, menu mặt trăng và menu chuột phải |

@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
 use crate::lang::tr;
-mod bar; mod calendar; mod alarm; mod bells; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod flight; mod focus; mod genie; mod gfx; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
+mod bar; mod calendar; mod alarm; mod bells; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
 
 use bar::{Bar, Hit};
 use config::{Config, Show};
@@ -82,7 +82,7 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Tasks(Vec<ram::Task>), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
+enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
@@ -495,6 +495,7 @@ impl Lumen {
                         for l in c.icons() { if !self.imgs.contains_key(&l) && self.asked.insert(format!("top {l}")) { let _ = self.urgent.send(Req::Icon(l, self.pad_px)); } }
                     }
                 }
+                Res::Fans(f) => if let Some(Pop::Tasks(c)) = &mut self.pop { c.air(f); }
                 Res::Device(s, cover) => {
                     if let Some(im) = cover { self.cover = im.map(Rc::new); }
                     if let Some(Pop::Control(c)) = &mut self.pop {
@@ -633,7 +634,11 @@ impl Lumen {
         self.pop = Some(Pop::Tasks(Box::new(c)));
         // the measuring thread lives as long as the card
         let ((tx, rx), out) = (channel::<()>(), self.out.clone());
-        sys::spawn("meter", move || { let mut m = ram::Meter::default(); out.send(Res::Tasks(m.read())); std::thread::sleep(Duration::from_millis(350)); out.send(Res::Tasks(m.read())); for _ in rx { out.send(Res::Tasks(m.read())); } });
+        sys::spawn("meter", move || { let mut m = ram::Meter::default(); out.send(Res::Tasks(m.read())); std::thread::sleep(Duration::from_millis(350)); out.send(Res::Tasks(m.read()));
+            unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+            let (mut fans, f) = fan::Reader::find();
+            out.send(Res::Fans(f));
+            for _ in rx { out.send(Res::Tasks(m.read())); out.send(Res::Fans(fans.read())); } });
         self.meter = Some(tx);
         self.show_card(h);
     }

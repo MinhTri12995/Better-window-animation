@@ -16,6 +16,7 @@ A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in 
 - **Control Center**: Wi-Fi, Bluetooth, dark mode, music, brightness, volume and battery. The Wi-Fi and Bluetooth tiles open into lists of networks and devices.
 - **Clipboard**: Win+V opens a history of text, images, links and files. Search, pin, click to paste. Copies that an app marks as private, such as passwords, are left out. The history is stored encrypted on your PC.
 - **Tasks**: CPU and RAM per app, with close, end and clean.
+- **Temperature and fan speed**: click CPU to see them. The temperature comes from the board's sensor through Windows, for a separate graphics card from its driver. Fans are read directly on ASUS laptops. HP business machines, Dell with Command Monitor, and any PC running LibreHardwareMonitor or OpenHardwareMonitor are supported in code but so far only ASUS has been tested. Where nothing answers, the tile stays away.
 - **Alarms, reminders, timers**: type a line such as "tomorrow 9am meeting" or "in 20 min tea". A PC that is off cannot ring; Lumen tells you what you missed.
 - **Memory**: see which apps use the most, clean with one button or automatically above a limit you set.
 - **Startup**: apps that open with Windows, each with a switch. Those unused for 7 days are switched off and run only when you open them.
@@ -71,6 +72,7 @@ cargo build --release
 | `control.rs`, `device.rs`, `net.rs` | Control Center, radios, brightness, music, networks |
 | `clip.rs`, `clips.rs` | clipboard history and its card |
 | `island.rs`, `music.rs`, `focus.rs` | the island, what plays, time without notifications |
+| `fan.rs` | temperature and fan speed, maker by maker |
 | `tasks.rs`, `ram.rs`, `startup.rs` | tasks, measuring and cleaning memory, startup apps |
 | `alarm.rs`, `bells.rs`, `calendar.rs` | alarms and the sentences they understand, calendar |
 | `genie.rs`, `flight.rs`, `shot.rs` | windows flying in and out |
