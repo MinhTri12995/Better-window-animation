@@ -1,5 +1,6 @@
 //! What was copied lately. Kept only on this PC, encrypted for the user's own account.
 //! Programs such as password managers mark a copy as private; those never get in.
+use crate::{lang::tr, say};
 use crate::{config, gfx::Image, shot, sys};
 use std::{collections::{hash_map::DefaultHasher, HashSet}, fs, hash::{Hash, Hasher}, path::PathBuf, sync::{atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}, mpsc::Receiver, Arc}, time::Duration};
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Gdi::HBITMAP, Imaging::*}, Security::Cryptography::*, System::{Com::*, DataExchange::*, Memory::*, Threading::*}, UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
@@ -42,13 +43,13 @@ impl Body {
         }
     }
     pub fn words(&self) -> String {
-        match self { Body::Text(t) => t.clone(), Body::Files(f) => f.iter().map(|p| p.rsplit('\\').next().unwrap_or(p)).collect::<Vec<_>>().join(", "), Body::Image { w, h, .. } => format!("Ảnh {w} × {h}") }
+        match self { Body::Text(t) => t.clone(), Body::Files(f) => f.iter().map(|p| p.rsplit('\\').next().unwrap_or(p)).collect::<Vec<_>>().join(", "), Body::Image { w, h, .. } => say!("Ảnh {w} × {h}", "Image {w} × {h}") }
     }
 }
 
 pub fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 pub fn ago(s: u64) -> String {
-    match s { 0..=59 => "Vừa xong".into(), 60..=3599 => format!("{} phút trước", s / 60), 3600..=86399 => format!("{} giờ trước", s / 3600), _ => format!("{} ngày trước", s / 86400) }
+    match s { 0..=59 => tr("Vừa xong", "Just now").into(), 60..=3599 => say!("{} phút trước", "{} min ago", s / 60), 3600..=86399 => say!("{} giờ trước", "{} h ago", s / 3600), _ => say!("{} ngày trước", "{} days ago", s / 86400) }
 }
 
 /// Newest first. A copy that is already there moves up and keeps its pin.

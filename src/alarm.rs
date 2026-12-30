@@ -1,5 +1,6 @@
 //! Alarms, reminders and timers: when they ring, how they are kept, and how a typed line becomes one.
 //! Times are local wall clock seconds, counted from the Julian day.
+use crate::{lang::{en, tr}, say};
 use crate::{calendar::jd, config, sys::fold};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -10,8 +11,9 @@ pub struct Item { pub id: u64, pub kind: Kind, pub next: i64, /// Monday is the 
     pub days: u8, pub on: bool, pub span: i64, pub text: String }
 
 pub const DAY: i64 = 86400;
-const NAMES: [&str; 7] = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"];
-pub const SHORT: [&str; 7] = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+/// The day of the week, 0 for Monday.
+pub fn name(n: usize) -> &'static str { let n = n % 7; if en() { ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][n] } else { ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"][n] } } // vi
+pub fn short(n: usize) -> &'static str { let n = n % 7; if en() { ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][n] } else { ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][n] } }
 
 pub fn now() -> i64 { let t = unsafe { GetLocalTime() }; jd(t.wDay as i64, t.wMonth as i64, t.wYear as i64) * DAY + t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64 }
 pub fn hm(t: i64) -> String { format!("{:02}:{:02}", t % DAY / 3600, t % 3600 / 60) }
@@ -36,15 +38,15 @@ pub fn next_after(now: i64, sec: i64, days: u8) -> i64 {
 pub fn left(s: i64) -> String {
     let s = s.max(0);
     match (s / DAY, s % DAY / 3600, s % 3600 / 60) {
-        (0, 0, 0) => format!("{s} giây"), (0, 0, m) => format!("{m} phút"), (0, h, 0) => format!("{h} giờ"), (0, h, m) => format!("{h} giờ {m} phút"),
-        (d, 0, _) => format!("{d} ngày"), (d, h, _) => format!("{d} ngày {h} giờ"),
+        (0, 0, 0) => say!("{s} giây", "{s} s"), (0, 0, m) => say!("{m} phút", "{m} min"), (0, h, 0) => say!("{h} giờ", "{h} h"), (0, h, m) => say!("{h} giờ {m} phút", "{h} h {m} min"),
+        (d, 0, _) => say!("{d} ngày", "{d} days"), (d, h, _) => say!("{d} ngày {h} giờ", "{d} d {h} h"),
     }
 }
 pub fn day(t: i64, now: i64) -> String {
-    match t / DAY - now / DAY { 0 => "Hôm nay".into(), 1 => "Ngày mai".into(), n if n < 7 => NAMES[(t / DAY % 7) as usize].into(), _ => { let (d, m) = date(t / DAY); format!("{} {d}/{m}", SHORT[(t / DAY % 7) as usize]) } }
+    match t / DAY - now / DAY { 0 => tr("Hôm nay", "Today").into(), 1 => tr("Ngày mai", "Tomorrow").into(), n if n < 7 => name((t / DAY % 7) as usize).into(), _ => { let (d, m) = date(t / DAY); format!("{} {d}/{m}", short((t / DAY % 7) as usize)) } }
 }
 pub fn repeat(days: u8) -> String {
-    match days { 0 => "Một lần".into(), 127 => "Mỗi ngày".into(), 31 => "Thứ Hai đến Thứ Sáu".into(), 96 => "Cuối tuần".into(), d => (0..7).filter(|n| d >> n & 1 == 1).map(|n| SHORT[n]).collect::<Vec<_>>().join(", ") }
+    match days { 0 => tr("Một lần", "Once").into(), 127 => tr("Mỗi ngày", "Every day").into(), 31 => tr("Thứ Hai đến Thứ Sáu", "Monday to Friday").into(), 96 => tr("Cuối tuần", "Weekends").into(), d => (0..7).filter(|n| d >> n & 1 == 1).map(|n| short(n)).collect::<Vec<_>>().join(", ") }
 }
 
 /// "7h30" gives [(7, "h"), (30, "")].
@@ -62,8 +64,60 @@ fn pieces(w: &str) -> Option<Vec<(i64, String)>> {
     Some(v)
 }
 
+/// Puts English times into the words the reader below knows: "in 20 min tea" becomes "20 phut nua tea".
+fn english(line: &str) -> String {
+    const WEEK: [(&str, &str); 7] = [("mon", "t2"), ("tue", "t3"), ("wed", "t4"), ("thu", "t5"), ("fri", "t6"), ("sat", "t7"), ("sun", "cn")];
+    let w: Vec<&str> = line.split_whitespace().collect();
+    let low: Vec<String> = w.iter().map(|w| w.to_lowercase().trim_end_matches([',', '.', ';']).to_string()).collect();
+    let at = |i: usize| low.get(i).map_or("", String::as_str);
+    let num = |i: usize| at(i).starts_with(|c: char| c.is_ascii_digit());
+    let week = |s: &str| WEEK.iter().find(|(n, _)| s == *n || s.starts_with(n) && ["day", "sday", "nesday", "rsday", "urday", "s", "rs"].contains(&s[3..].trim_end_matches("days").trim_end_matches('s')) || s.starts_with(n) && s.trim_end_matches('s').ends_with("day")).map(|x| x.1);
+    let half = |s: &str| s.len() > 2 && s.starts_with(|c: char| c.is_ascii_digit()) && (s.ends_with("am") || s.ends_with("pm"));
+    let sure = (0..low.len()).any(|i| half(at(i)) || matches!(at(i), "every" | "daily" | "tomorrow" | "today" | "tonight" | "weekdays" | "weekends" | "noon" | "midnight" | "wake" | "remind" | "minutes" | "minute" | "mins" | "hours" | "hour") || num(i) && matches!(at(i + 1), "am" | "pm") || matches!(at(i), "in" | "at") && num(i + 1));
+    if !crate::lang::en() && !sure { return line.into(); }
+    let (mut o, mut i, mut later): (Vec<String>, usize, bool) = (vec![], 0, false);
+    let clock = |s: &str, pm: bool| { let (h, m) = s.split_once(':').unwrap_or((s, "0")); let (h, m) = (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?); ((1..=12).contains(&h) && m < 60).then(|| format!("{}:{m:02}", h % 12 + if pm { 12 } else { 0 })) };
+    while i < w.len() {
+        let next = at(i + 1);
+        let (put, n): (String, usize) = match at(i) {
+            "remind" if next == "me" => (String::new(), if at(i + 2) == "to" { 3 } else { 2 }),
+            "every" | "each" if next == "day" => ("moi ngay".into(), 2),
+            "every" | "each" if week(next).is_some() => (format!("moi {}", week(next).unwrap()), 2),
+            "daily" | "everyday" => ("moi ngay".into(), 1),
+            "every" if next == "morning" => ("moi ngay".into(), 2),
+            "weekdays" => ("moi t2 moi t3 moi t4 moi t5 moi t6".into(), 1),
+            "weekends" => ("moi t7 moi cn".into(), 1),
+            "every" if matches!(next, "weekday" | "weekend") => (if next == "weekday" { "moi t2 moi t3 moi t4 moi t5 moi t6" } else { "moi t7 moi cn" }.into(), 2),
+            "tomorrow" => ("mai".into(), 1),
+            "today" => ("hom nay".into(), 1),
+            "tonight" => ("toi nay".into(), 1),
+            "noon" => ("12:00".into(), 1),
+            "midnight" => ("0:00".into(), 1),
+            "on" | "next" if week(next).is_some() => (String::new(), 1),
+            "at" if matches!(next, "noon" | "midnight") => (String::new(), 1),
+            "at" if num(i + 1) => if next.bytes().all(|b| b.is_ascii_digit()) && !matches!(at(i + 2), "am" | "pm") { (format!("{next}h"), 2) } else { (String::new(), 1) },
+            "in" if at(i + 1) == "the" && matches!(at(i + 2), "morning" | "afternoon" | "evening") => (if at(i + 2) == "morning" { "sang" } else { "chieu" }.into(), 3),
+            "in" if num(i + 1) || matches!(next, "an" | "half") => { later = true; (String::new(), 1) }
+            "half" if next == "an" && at(i + 2) == "hour" => ("30 phut".into(), 3),
+            "an" if next == "hour" => ("1 tieng".into(), 2),
+            s if half(s) => (clock(&s[..s.len() - 2], s.ends_with("pm")).unwrap_or_else(|| w[i].into()), 1),
+            s if num(i) && matches!(next, "am" | "pm") => (clock(s, next == "pm").unwrap_or_else(|| w[i].into()), 2),
+            s if num(i) && matches!(next, "m" | "min" | "mins" | "minute" | "minutes") => (format!("{s} phut"), 2),
+            s if num(i) && matches!(next, "h" | "hr" | "hrs" | "hour" | "hours") => (format!("{s} tieng"), 2),
+            s if num(i) && matches!(next, "sec" | "secs" | "second" | "seconds") => (format!("{s} giay"), 2),
+            s if later && num(i) && s.ends_with(|c| c == 'h' || c == 'm') => (format!("{} {}", &s[..s.len() - 1], if s.ends_with('h') { "tieng" } else { "phut" }), 1),
+            s if week(s).is_some() => (week(s).unwrap().into(), 1),
+            _ => (w[i].into(), 1),
+        };
+        if !put.is_empty() { o.push(put); }
+        i += n;
+    }
+    o.join(" ")
+}
+
 /// Reads lines such as "7h30 dậy", "10 phút nữa lấy đồ", "mai 9h họp", "mỗi ngày 6h chạy bộ", "thứ 6 14h nộp bài", "25/12 8h".
 pub fn parse(line: &str, now: i64) -> Option<Item> {
+    let line = english(line);
     let orig: Vec<&str> = line.split_whitespace().collect();
     let low: Vec<String> = orig.iter().map(|w| fold(w).trim_end_matches([',', '.', ';']).to_string()).collect();
     let mut used = vec![false; orig.len()];
@@ -88,7 +142,7 @@ pub fn parse(line: &str, now: i64) -> Option<Item> {
             continue;
         }
         if is(i, &["mai"]) { day_at = Some(today + 1); used[i] = true; if i > 0 && is(i - 1, &["ngay", "sang", "trua", "chieu", "toi"]) { used[i - 1] = true; } i += 1; continue; }
-        if orig[i].to_lowercase() == "mốt" { day_at = Some(today + 2); used[i] = true; i += 1; continue; }
+        if orig[i].to_lowercase() == "mốt" { day_at = Some(today + 2); used[i] = true; i += 1; continue; } // vi
         if is(i, &["hom"]) && is(i + 1, &["nay"]) { day_at = Some(today); used[i] = true; used[i + 1] = true; i += 2; continue; }
         if is(i, &["sang", "trua", "chieu", "toi", "dem"]) && half.is_none() && (clock.is_some() && used[i - 1] || is(i + 1, &["mai", "nay"]) || every) {
             half = ["sang", "trua", "chieu", "toi", "dem"].iter().find(|h| low[i] == **h).copied();
@@ -135,7 +189,7 @@ pub fn parse(line: &str, now: i64) -> Option<Item> {
         for u in &mut used[from..i] { *u = true; }
         if from > 0 && is(from - 1, &["luc", "vao", "sau"]) { used[from - 1] = true; }
     }
-    let wake = low.windows(2).any(|w| w[0] == "bao" && w[1] == "thuc") || low.iter().any(|w| w == "day");
+    let wake = low.windows(2).any(|w| w[0] == "bao" && w[1] == "thuc") || low.iter().any(|w| matches!(w.as_str(), "day" | "wake" | "alarm"));
     let mut words: Vec<&str> = orig.iter().zip(&used).filter(|x| !x.1).map(|x| *x.0).collect();
     loop {
         let f: Vec<String> = words.iter().take(2).map(|w| fold(w)).collect();
@@ -170,7 +224,7 @@ pub fn due(all: &mut Vec<Item>, now: i64) -> Vec<(Item, i64)> {
 /// Plays one of the sounds that come with Windows. Test runs stay silent.
 pub fn sound(name: &str, again: bool) {
     use windows::Win32::Media::Audio::*;
-    if cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some() { return; }
+    if cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some() && std::env::var_os("LUMEN_LOUD").is_none() { return; }
     let p = crate::sys::wide(&format!("{}\\Media\\{name}.wav", std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into())));
     unsafe { let _ = PlaySoundW(crate::sys::pw(&p), None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT | if again { SND_LOOP } else { SND_FLAGS(0) }); }
 }
@@ -227,6 +281,21 @@ mod tests {
         assert_eq!(p("báo thức 6 giờ rưỡi"), (Kind::Alarm, 1, 390, 0, "".into()));
         assert_eq!(p("8h tối nay xem phim"), (Kind::Remind, 0, 1200, 0, "Xem phim".into()));
         assert_eq!(p("7 giờ 15 đi học"), (Kind::Remind, 1, 435, 0, "Đi học".into()));
+    }
+    #[test]
+    fn reads_english() {
+        assert_eq!(p("7:30am wake up"), (Kind::Alarm, 1, 450, 0, "Wake up".into()));
+        assert_eq!(p("in 20 min tea"), (Kind::Remind, 0, 860, 0, "Tea".into()));
+        assert_eq!(p("in an hour call mum"), (Kind::Remind, 0, 900, 0, "Call mum".into()));
+        assert_eq!(p("tomorrow 9am meeting"), (Kind::Remind, 1, 540, 0, "Meeting".into()));
+        assert_eq!(p("every day 6am run"), (Kind::Remind, 1, 360, 127, "Run".into()));
+        assert_eq!(p("mon wed 6pm gym").3, 0b101);
+        assert_eq!(p("every monday 8am standup"), (Kind::Remind, 5, 480, 1, "Standup".into()));
+        assert_eq!(p("remind me to pay rent on friday at 5 pm"), (Kind::Remind, 2, 1020, 0, "Pay rent".into()));
+        assert_eq!(p("weekdays 7am").3, 31);
+        assert_eq!(p("in 2h laundry"), (Kind::Remind, 0, 960, 0, "Laundry".into()));
+        // printing something is no English
+        assert_eq!(p("mai 9h in bài"), (Kind::Remind, 1, 540, 0, "In bài".into()));
     }
     #[test]
     fn reads_days() {

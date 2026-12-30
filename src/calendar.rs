@@ -1,4 +1,5 @@
 //! The calendar card, with the Vietnamese lunar date under every day.
+use crate::{lang::tr, say};
 use crate::{card::{Card, M, W}, gfx::*};
 use windows::{core::*, Win32::Foundation::HWND};
 
@@ -76,16 +77,16 @@ pub fn lunar(d: i64, m: i64, y: i64) -> Lunar {
 }
 
 pub fn year_name(y: i64) -> String {
-    const A: [&str; 10] = ["Canh", "Tân", "Nhâm", "Quý", "Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ"];
-    const B: [&str; 12] = ["Thân", "Dậu", "Tuất", "Hợi", "Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi"];
+    const A: [&str; 10] = ["Canh", "Tân", "Nhâm", "Quý", "Giáp", "Ất", "Bính", "Đinh", "Mậu", "Kỷ"]; // vi
+    const B: [&str; 12] = ["Thân", "Dậu", "Tuất", "Hợi", "Tý", "Sửu", "Dần", "Mão", "Thìn", "Tỵ", "Ngọ", "Mùi"]; // vi
     format!("{} {}", A[(y % 10) as usize], B[(y % 12) as usize])
 }
 
 /// Vietnam's public holidays and the days families keep.
 fn holiday(d: i64, m: i64, l: Lunar) -> Option<&'static str> {
-    Some(match (d, m) { (1, 1) => "Tết Dương lịch", (30, 4) => "Ngày Thống nhất", (1, 5) => "Quốc tế Lao động", (2, 9) => "Quốc khánh", (25, 12) => "Giáng sinh", _ => {
+    Some(match (d, m) { (1, 1) => tr("Tết Dương lịch", "New Year's Day"), (30, 4) => tr("Ngày Thống nhất", "Reunification Day"), (1, 5) => tr("Quốc tế Lao động", "Labour Day"), (2, 9) => tr("Quốc khánh", "National Day"), (25, 12) => tr("Giáng sinh", "Christmas"), _ => {
         if l.leap { return None; }
-        match (l.d, l.m) { (1, 1) => "Mùng 1 Tết", (2, 1) => "Mùng 2 Tết", (3, 1) => "Mùng 3 Tết", (10, 3) => "Giỗ Tổ Hùng Vương", (15, 8) => "Trung thu", (23, 12) => "Ông Công Ông Táo", _ => return None }
+        match (l.d, l.m) { (1, 1) => tr("Mùng 1 Tết", "Lunar New Year"), (2, 1) => tr("Mùng 2 Tết", "Lunar New Year, day 2"), (3, 1) => tr("Mùng 3 Tết", "Lunar New Year, day 3"), (10, 3) => tr("Giỗ Tổ Hùng Vương", "Hung Kings' Day"), (15, 8) => tr("Trung thu", "Mid-Autumn Festival"), (23, 12) => tr("Ông Công Ông Táo", "Kitchen Gods' Day"), _ => return None }
     } })
 }
 
@@ -147,17 +148,17 @@ impl Cal {
         let l = lunar(self.pick, m, y);
         let _ = g.redraw(&self.card.sf, g.s, |c| {
             c.text(&self.time, X, 10.0, 150.0, 48.0, 38.0, 600, Align::Left, WHITE);
-            let day = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"][jd(self.pick, m, y).rem_euclid(7) as usize];
+            let day = crate::alarm::name(jd(self.pick, m, y).rem_euclid(7) as usize);
             c.text(&format!("{day}, {:02}/{m:02}/{y}", self.pick), 130.0, 15.0, W - X - 130.0, 20.0, 13.0, 600, Align::Right, white(0.95));
-            c.text(&format!("Âm lịch {}/{}{} {}", l.d, l.m, if l.leap { " nhuận" } else { "" }, year_name(l.y)), 130.0, 34.0, W - X - 130.0, 18.0, 12.0, 400, Align::Right, white(0.6));
+            c.text(&say!("Âm lịch {}/{}{} {}", "Lunar {}/{}{} {}", l.d, l.m, if l.leap { tr(" nhuận", " (leap)") } else { "" }, year_name(l.y)), 130.0, 34.0, W - X - 130.0, 18.0, 12.0, 400, Align::Right, white(0.6));
             if let Some(h) = holiday(self.pick, m, l) { c.text(h, X, 60.0, IN, 20.0, 12.5, 600, Align::Right, [1.0, 0.55, 0.45, 1.0]); }
             c.fill(X, 84.0, IN, 1.0, 0.0, white(0.1));
-            c.text(&format!("Tháng {m}, {y}"), X, 92.0, 180.0, 30.0, 14.5, 700, Align::Left, white(if self.over == Some(Act::Today) { 1.0 } else { 0.92 }));
+            c.text(&say!("Tháng {m}, {y}", "{m:02} / {y}"), X, 92.0, 180.0, 30.0, 14.5, 700, Align::Left, white(if self.over == Some(Act::Today) { 1.0 } else { 0.92 }));
             for (a, gl, x) in [(Act::Back, "\u{E76B}", W - X - 62.0), (Act::Forward, "\u{E76C}", W - X - 30.0)] {
                 c.fill(x + 1.0, 93.0, 28.0, 28.0, 14.0, white(if self.over == Some(a) { 0.22 } else { 0.09 }));
                 c.glyph(gl, x + 1.0, 93.0, 28.0, 28.0, 11.0, WHITE);
             }
-            for (n, t) in ["T2", "T3", "T4", "T5", "T6", "T7", "CN"].iter().enumerate() { c.text(t, X + n as f32 * CELL, 127.0, CELL, 18.0, 11.0, 600, Align::Center, white(0.45)); }
+            for (n, t) in (0..7).map(crate::alarm::short).enumerate() { c.text(t, X + n as f32 * CELL, 127.0, CELL, 18.0, 11.0, 600, Align::Center, white(0.45)); }
             let (f, last) = (first(m, y), days_in(m, y));
             for n in 0..42 {
                 let d = f + n;
@@ -175,7 +176,7 @@ impl Cal {
                 c.text(&t, x, y0 + 20.0, CELL, 13.0, 9.5, 500, Align::Center, if now { white(0.85) } else if l.d == 1 || l.d == 15 { [1.0, 0.78, 0.4, 0.95] } else { white(0.42) });
             }
             c.fill(X, 394.0, IN, 36.0, 11.0, white(if self.over == Some(Act::Notices) { 0.2 } else { 0.1 }));
-            c.text("Mở thông báo", X, 393.0, IN, 36.0, 13.0, 600, Align::Center, white(0.95));
+            c.text(tr("Mở thông báo", "Open notifications"), X, 393.0, IN, 36.0, 13.0, 600, Align::Center, white(0.95));
         });
     }
 }

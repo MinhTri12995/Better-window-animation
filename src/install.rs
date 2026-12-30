@@ -1,4 +1,5 @@
 //! `--install` copies this program to the user's programs; `--uninstall` takes everything back out.
+use crate::{lang::tr, say};
 use crate::{config, quit_running, sys};
 use std::{fs, os::windows::process::CommandExt, path::PathBuf, process::Command};
 use windows::{core::*, Win32::{System::Registry::*, UI::WindowsAndMessaging::*}};
@@ -18,7 +19,7 @@ pub fn install() {
         fs::copy(&me, &to).map(|_| ())
     });
     if let Err(e) = done {
-        unsafe { MessageBoxW(None, sys::pw(&sys::wide(&format!("Không cài được Lumen: {e}"))), w!("Lumen"), MB_ICONERROR); }
+        unsafe { MessageBoxW(None, sys::pw(&sys::wide(&say!("Không cài được Lumen: {e}", "Could not install Lumen: {e}"))), w!("Lumen"), MB_ICONERROR); }
         std::process::exit(1);
     }
     let exe = to.to_string_lossy().to_string();
@@ -31,7 +32,7 @@ pub fn install() {
 }
 
 pub fn uninstall(quiet: bool) {
-    if !quiet && unsafe { MessageBoxW(None, w!("Gỡ Lumen khỏi máy này?"), w!("Lumen"), MB_OKCANCEL | MB_ICONQUESTION) } != IDOK { return; }
+    if !quiet && unsafe { MessageBoxW(None, sys::pw(&sys::wide(tr("Gỡ Lumen khỏi máy này?", "Remove Lumen from this PC?"))), w!("Lumen"), MB_OKCANCEL | MB_ICONQUESTION) } != IDOK { return; }
     quit_running();
     sys::set_autostart(false);
     unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, KEY); }

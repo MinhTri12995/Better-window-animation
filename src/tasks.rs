@@ -1,4 +1,5 @@
 //! The task manager: what runs, what it costs, and ways to close it.
+use crate::{lang::tr, say};
 use crate::{card::{Card, M}, gfx::*, ram::{size, Task}, rows::Rows, sys::fold};
 use std::{collections::HashMap, rc::Rc};
 use windows::{core::*, Win32::Foundation::HWND};
@@ -97,8 +98,8 @@ impl Tasks {
             let max = self.order.iter().filter_map(|k| self.all.iter().find(|t| t.exe == *k)).map(|t| t.bytes).max().unwrap_or(1).max(1);
             let items = self.order.iter().enumerate().filter_map(|(n, k)| {
                 let t = self.all.iter().find(|t| t.exe == *k)?;
-                let kind = if t.open { "Đang mở" } else if t.may_end { "Chạy ngầm" } else { "Của Windows" };
-                Some((k.clone(), LINE, Line { title: t.title.clone(), path: t.path.clone(), sub: if t.count > 1 { format!("{kind} · {} tiến trình", t.count) } else { kind.into() },
+                let kind = if t.open { tr("Đang mở", "Open") } else if t.may_end { tr("Chạy ngầm", "Background") } else { tr("Của Windows", "Part of Windows") };
+                Some((k.clone(), LINE, Line { title: t.title.clone(), path: t.path.clone(), sub: if t.count > 1 { say!("{kind} · {} tiến trình", "{kind} · {} processes", t.count) } else { kind.into() },
                     cpu: (t.cpu * 10.0).round() as u16, ram: size(t.bytes), share: (t.bytes * 60 / max) as u8, over: self.over == Some(Act::Row(n)), sel: self.sel.as_ref() == Some(k), icon: imgs.contains_key(&t.path) }))
             }).collect();
             self.rows.set(items);
@@ -110,9 +111,9 @@ impl Tasks {
     fn draw(&self, g: &Gfx) {
         let now = self.hist.last().copied().unwrap_or_default();
         let _ = g.redraw(&self.card.sf, g.s, |c| {
-            c.text("Tác vụ", X + 2.0, 9.0, 160.0, 32.0, 18.0, 700, Align::Left, WHITE);
+            c.text(tr("Tác vụ", "Tasks"), X + 2.0, 9.0, 160.0, 32.0, 18.0, 700, Align::Left, WHITE);
             if self.over == Some(Act::Windows) { c.fill(W - X - 104.0, 12.0, 104.0, 27.0, 9.0, white(0.12)); }
-            c.text("Bản của Windows", W - X - 104.0, 12.0, 104.0, 26.0, 11.5, 500, Align::Center, white(0.6));
+            c.text(tr("Bản của Windows", "Windows version"), W - X - 104.0, 12.0, 104.0, 26.0, 11.5, 500, Align::Center, white(0.6));
             for (n, (t, v, k)) in [("CPU", now.0, BLUE), ("RAM", now.1, [0.66, 0.52, 1.0, 1.0])].into_iter().enumerate() {
                 let (x, w) = (X + n as f32 * (IN / 2.0 + 5.0), IN / 2.0 - 5.0);
                 c.fill(x, 48.0, w, 58.0, 13.0, white(0.07));
@@ -127,23 +128,23 @@ impl Tasks {
             }
             c.fill(X, 116.0, IN - 160.0, 34.0, 11.0, white(0.09));
             c.glyph("\u{E721}", X + 5.0, 116.0, 28.0, 34.0, 12.5, white(0.6));
-            if self.query.is_empty() { c.text("Gõ để tìm app", X + 35.0, 116.0, 160.0, 33.0, 12.5, 400, Align::Left, white(0.45)); }
+            if self.query.is_empty() { c.text(tr("Gõ để tìm app", "Type to find an app"), X + 35.0, 116.0, 160.0, 33.0, 12.5, 400, Align::Left, white(0.45)); }
             else { c.text(&self.query, X + 35.0, 116.0, IN - 206.0, 33.0, 12.5, 500, Align::Left, WHITE); }
             c.fill(W - X - 150.0, 116.0, 150.0, 34.0, 11.0, white(0.09));
             c.fill(W - X - if self.background { 75.0 } else { 150.0 } + 3.0, 119.0, 69.0, 28.0, 8.5, white(0.22));
-            for (n, t) in ["App", "Tất cả"].iter().enumerate() { c.text(t, W - X - 150.0 + n as f32 * 75.0, 116.0, 75.0, 33.0, 12.0, 600, Align::Center, white(if self.background == (n == 1) { 1.0 } else { 0.6 })); }
-            c.text(&format!("{} chương trình", self.order.len()), X + 2.0, 158.0, 200.0, 24.0, 11.0, 500, Align::Left, white(0.5));
+            for (n, t) in [tr("App", "Apps"), tr("Tất cả", "All")].iter().enumerate() { c.text(t, W - X - 150.0 + n as f32 * 75.0, 116.0, 75.0, 33.0, 12.0, 600, Align::Center, white(if self.background == (n == 1) { 1.0 } else { 0.6 })); }
+            c.text(&say!("{} chương trình", "{} programs", self.order.len()), X + 2.0, 158.0, 200.0, 24.0, 11.0, 500, Align::Left, white(0.5));
             for (x, t, on, a) in [(W - X - 146.0, "CPU", !self.by_ram, Act::Sort(false)), (W - X - 74.0, "RAM", self.by_ram, Act::Sort(true))] {
                 c.text(&if on { format!("{t} ▾") } else { t.to_string() }, x, 158.0, 68.0, 24.0, 11.0, 600, Align::Right, if on { [0.55, 0.77, 1.0, 1.0] } else { white(if self.over == Some(a) { 0.9 } else { 0.5 }) });
             }
-            if self.order.is_empty() { c.text(if self.all.is_empty() { "Đang đọc…" } else { "Không tìm thấy" }, X, LIST + 100.0, IN, 24.0, 13.0, 500, Align::Center, white(0.5)); }
+            if self.order.is_empty() { c.text(if self.all.is_empty() { tr("Đang đọc…", "Reading…") } else { tr("Không tìm thấy", "Nothing found") }, X, LIST + 100.0, IN, 24.0, 13.0, 500, Align::Center, white(0.5)); }
             c.fill(X, FOOT - 7.0, IN, 0.8, 0.0, white(0.09));
             let Some(t) = self.chosen() else {
-                let n = if self.note.is_empty() { "Bấm vào một app để đóng, tắt hẳn hoặc dọn RAM" } else { &self.note };
+                let n = if self.note.is_empty() { tr("Bấm vào một app để đóng, tắt hẳn hoặc dọn RAM", "Click an app to close, end or clean it") } else { &self.note };
                 return c.text(n, X, FOOT, IN, 36.0, 12.0, 500, Align::Center, white(if self.note.is_empty() { 0.5 } else { 0.85 }));
             };
             let w = IN / 4.0;
-            for (n, (a, gl, t, ok)) in [(Act::Quit, "\u{E711}", "Đóng", t.open), (Act::End, "\u{E74D}", if self.sure { "Tắt thật?" } else { "Tắt hẳn" }, t.may_end), (Act::Trim, "\u{EA99}", "Dọn RAM", t.may_end), (Act::Folder, "\u{E8B7}", "Thư mục", !t.path.is_empty())].into_iter().enumerate() {
+            for (n, (a, gl, t, ok)) in [(Act::Quit, "\u{E711}", tr("Đóng", "Close"), t.open), (Act::End, "\u{E74D}", if self.sure { tr("Tắt thật?", "Really?") } else { tr("Tắt hẳn", "End") }, t.may_end), (Act::Trim, "\u{EA99}", tr("Dọn RAM", "Clean"), t.may_end), (Act::Folder, "\u{E8B7}", tr("Thư mục", "Folder"), !t.path.is_empty())].into_iter().enumerate() {
                 let x = X + n as f32 * w;
                 let sure = a == Act::End && self.sure;
                 c.fill(x + 2.0, FOOT, w - 4.0, 36.0, 11.0, if sure { [0.85, 0.27, 0.24, 1.0] } else { white(if self.over == Some(a) && ok { 0.2 } else { 0.09 }) });

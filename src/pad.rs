@@ -1,4 +1,5 @@
 //! Launchpad: every app on a frosted full screen, with search as you type.
+use crate::lang::tr;
 use crate::{gfx::*, sys::{fold, App}};
 use std::{collections::HashMap, rc::Rc};
 use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::HWND};
@@ -98,7 +99,7 @@ impl Pad {
             c.fill(0.5, 0.5, 319.0, 37.0, 11.0, white(0.13));
             c.stroke(0.5, 0.5, 319.0, 37.0, 11.0, 1.0, white(0.18));
             c.glyph("\u{E721}", 12.0, 0.0, 18.0, 37.0, 14.0, white(0.7));
-            if self.query.is_empty() { c.text("Tìm ứng dụng", 40.0, 0.0, 260.0, 37.0, 14.0, 400, Align::Left, white(0.5)); }
+            if self.query.is_empty() { c.text(tr("Tìm ứng dụng", "Search apps"), 40.0, 0.0, 260.0, 37.0, 14.0, 400, Align::Left, white(0.5)); }
             else { c.text(&format!("{}|", self.query), 40.0, 0.0, 266.0, 37.0, 14.0, 500, Align::Left, WHITE); }
         });
         self.select(0);

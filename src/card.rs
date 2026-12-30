@@ -6,7 +6,7 @@ pub const W: f32 = 340.0;
 /// Room around the card for its shadow.
 pub const M: f32 = 14.0;
 
-pub struct Card { pub h: HWND, _t: DesktopWindowTarget, pub body: ContainerVisual, pub face: SpriteVisual, pub sf: CompositionDrawingSurface, t: Spring, a: f32, pub closing: bool }
+pub struct Card { pub h: HWND, _t: DesktopWindowTarget, pub body: ContainerVisual, pub face: SpriteVisual, pub sf: CompositionDrawingSurface, t: Spring, a: f32, pub closing: bool, up: bool }
 
 impl Card {
     /// `x` is where it grows from: the button that opened it, seen from the card's left edge.
@@ -27,8 +27,10 @@ impl Card {
         body.SetCenterPoint(v3(x, 0.0))?;
         body.SetOpacity(0.0)?;
         root.Children()?.InsertAtTop(&body)?;
-        Ok(Card { h, _t: t, body, face: v, sf, t: Spring::new(0.0, 24.0, 0.8), a: 0.0, closing: false })
+        Ok(Card { h, _t: t, body, face: v, sf, t: Spring::new(0.0, 24.0, 0.8), a: 0.0, closing: false, up: false })
     }
+    /// Grows upwards instead, from a point on its lower edge.
+    pub fn rise(&mut self, x: f32, y: f32) -> Result<()> { self.up = true; self.body.SetCenterPoint(v3(x, y)) }
 
     /// None once it has closed; Some(moving) before.
     pub fn slide(&mut self, dt: f32) -> Option<bool> {
@@ -39,7 +41,7 @@ impl Card {
         self.a = if self.closing { (self.a - dt / 0.12).max(0.0) } else { (self.a + dt / 0.10).min(1.0) };
         let k = 0.86 + 0.14 * self.t.x;
         let _ = self.body.SetScale(windows_numerics::Vector3 { x: k, y: k, z: 1.0 });
-        let _ = self.body.SetOffset(v3(0.0, -14.0 * (1.0 - self.t.x)));
+        let _ = self.body.SetOffset(v3(0.0, if self.up { 14.0 } else { -14.0 } * (1.0 - self.t.x)));
         let _ = self.body.SetOpacity(self.a);
         Some(true)
     }

@@ -1,4 +1,5 @@
 //! The clipboard card: recent copies, search, pins. A click pastes into the window you came from.
+use crate::{lang::tr, say};
 use crate::{card::{Card, M, W}, clip::{self, Body, Clip, Kind}, gfx::*};
 use std::collections::HashMap;
 use windows::{core::*, UI::Composition::*, Win32::Foundation::HWND};
@@ -10,7 +11,7 @@ const LIST: f32 = 126.0;
 const VIEW: f32 = 312.0;
 const LINE: f32 = 62.0;
 const BLUE: Rgba = [0.20, 0.52, 1.0, 1.0];
-const TABS: [(&str, f32); 4] = [("Tất cả", 62.0), ("Đã ghim", 72.0), ("Ảnh", 50.0), ("Liên kết", 70.0)];
+fn tabs() -> [(&'static str, f32); 4] { [(tr("Tất cả", "All"), 62.0), (tr("Đã ghim", "Pinned"), 72.0), (tr("Ảnh", "Images"), 62.0), (tr("Liên kết", "Links"), 70.0)] }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Act { Tab(usize), Clear, Row(usize), Pin(usize), Drop(usize) }
@@ -69,7 +70,7 @@ impl Clips {
     pub fn id(&self, n: usize) -> Option<u64> { self.ids.get(n).copied() }
     fn max(&self) -> f32 { (self.ids.len() as f32 * LINE - VIEW).max(0.0) }
     pub fn tab(&mut self, n: usize, all: &[Clip]) { self.tab = n; self.refresh(all, true); }
-    pub fn turn(&mut self, all: &[Clip]) { self.tab((self.tab + 1) % TABS.len(), all); }
+    pub fn turn(&mut self, all: &[Clip]) { self.tab((self.tab + 1) % 4, all); }
     pub fn wheel(&mut self, d: f32) { self.to = (self.to - d * LINE * 1.5).clamp(0.0, self.max()); self.moved = true; }
     pub fn arrow(&mut self, d: i32) {
         self.sel = (self.sel as i32 + d).clamp(0, self.ids.len() as i32 - 1).max(0) as usize;
@@ -92,7 +93,7 @@ impl Clips {
         if (10.0..42.0).contains(&y) && x > W - X - 96.0 { return Some(Act::Clear); }
         if (90.0..118.0).contains(&y) {
             let mut at = X;
-            for (n, (_, w)) in TABS.iter().enumerate() { if (at..at + w).contains(&x) { return Some(Act::Tab(n)); } at += w + 6.0; }
+            for (n, (_, w)) in tabs().iter().enumerate() { if (at..at + w).contains(&x) { return Some(Act::Tab(n)); } at += w + 6.0; }
         }
         if (LIST..LIST + VIEW).contains(&y) {
             let p = y - LIST + self.scroll;
@@ -164,32 +165,32 @@ impl Clips {
             let any = all.iter().any(|c| !c.pinned);
             if any {
                 if self.over == Some(Act::Clear) || self.sure { c.fill(W - X - 96.0, 12.0, 96.0, 27.0, 9.0, if self.sure { [0.85, 0.27, 0.24, 1.0] } else { white(0.12) }); }
-                c.text(if self.sure { "Xoá thật?" } else { "Xoá tất cả" }, W - X - 96.0, 12.0, 96.0, 26.0, 11.5, 600, Align::Center, white(if self.sure { 1.0 } else { 0.7 }));
+                c.text(if self.sure { tr("Xoá thật?", "Really?") } else { tr("Xoá tất cả", "Clear all") }, W - X - 96.0, 12.0, 96.0, 26.0, 11.5, 600, Align::Center, white(if self.sure { 1.0 } else { 0.7 }));
             }
             c.fill(X, 48.0, IN, 34.0, 11.0, white(0.10));
             c.stroke(X + 0.5, 48.5, IN - 1.0, 33.0, 10.5, 1.0, white(if self.query.is_empty() { 0.07 } else { 0.25 }));
             c.glyph("\u{E721}", X + 6.0, 48.0, 28.0, 34.0, 13.0, white(0.6));
-            if self.query.is_empty() { c.text("Gõ để tìm", X + 38.0, 48.0, IN - 50.0, 33.0, 13.0, 400, Align::Left, white(0.45)); }
+            if self.query.is_empty() { c.text(tr("Gõ để tìm", "Type to search"), X + 38.0, 48.0, IN - 50.0, 33.0, 13.0, 400, Align::Left, white(0.45)); }
             else {
                 c.text(&self.query, X + 38.0, 48.0, IN - 54.0, 33.0, 13.0, 500, Align::Left, WHITE);
                 c.fill(X + 39.0 + g.measure(&self.query, 13.0, 500).min(IN - 56.0), 57.0, 1.5, 16.0, 0.7, [0.45, 0.68, 1.0, 1.0]);
             }
             let mut x = X;
-            for (n, (t, w)) in TABS.iter().enumerate() {
+            for (n, (t, w)) in tabs().iter().enumerate() {
                 let on = self.tab == n;
                 c.fill(x, 91.0, *w, 26.0, 13.0, if on { BLUE } else { white(if self.over == Some(Act::Tab(n)) { 0.17 } else { 0.08 }) });
                 c.text(t, x, 91.0, *w, 25.0, 11.5, 600, Align::Center, white(if on { 1.0 } else { 0.75 }));
                 x += w + 6.0;
             }
             if self.ids.is_empty() {
-                let (a, b) = if !self.query.is_empty() { ("Không tìm thấy", "Thử từ khác, không cần gõ dấu") } else { match self.tab {
-                    1 => ("Chưa ghim gì", "Rê chuột vào một mục rồi bấm ghim"), 2 => ("Chưa có ảnh", "Ảnh chụp màn hình và ảnh đã chép nằm ở đây"),
-                    3 => ("Chưa có liên kết", "Link bạn chép sẽ nằm ở đây"), _ => ("Chưa có gì", "Chép chữ, ảnh hoặc tệp, nó sẽ hiện ở đây") } };
+                let (a, b) = if !self.query.is_empty() { (tr("Không tìm thấy", "Nothing found"), tr("Thử từ khác, không cần gõ dấu", "Try another word")) } else { match self.tab {
+                    1 => (tr("Chưa ghim gì", "Nothing pinned"), tr("Rê chuột vào một mục rồi bấm ghim", "Point at an item, then click the pin")), 2 => (tr("Chưa có ảnh", "No images yet"), tr("Ảnh chụp màn hình và ảnh đã chép nằm ở đây", "Screenshots and copied images show up here")),
+                    3 => (tr("Chưa có liên kết", "No links yet"), tr("Link bạn chép sẽ nằm ở đây", "Links you copy show up here")), _ => (tr("Chưa có gì", "Nothing here yet"), tr("Chép chữ, ảnh hoặc tệp, nó sẽ hiện ở đây", "Copy text, an image or a file and it shows up here")) } };
                 c.glyph("\u{F0E3}", 0.0, 210.0, W, 50.0, 34.0, white(0.25));
                 c.text(a, 0.0, 264.0, W, 22.0, 13.5, 600, Align::Center, white(0.8));
                 c.text(b, 0.0, 286.0, W, 20.0, 11.5, 400, Align::Center, white(0.5));
             }
-            c.text("Enter dán  ·  Tab đổi nhóm  ·  Del xoá  ·  Esc đóng", 0.0, H - 32.0, W, 22.0, 10.5, 400, Align::Center, white(0.42));
+            c.text(tr("Enter dán  ·  Tab đổi nhóm  ·  Del xoá  ·  Esc đóng", "Enter paste  ·  Tab switch  ·  Del remove  ·  Esc close"), 0.0, H - 32.0, W, 22.0, 10.5, 400, Align::Center, white(0.42));
         });
     }
 }
@@ -199,12 +200,12 @@ fn row(g: &Gfx, k: &Clip) -> Result<SpriteVisual> {
     let kind = k.body.kind();
     let room = IN - 62.0;
     let (a, b) = match &*k.body {
-        Body::Image { w, h, .. } => ("Ảnh".to_string(), format!("{w} × {h}")),
-        Body::Files(f) => (k.body.words(), if f.len() > 1 { format!("{} tệp", f.len()) } else { String::new() }),
+        Body::Image { w, h, .. } => (tr("Ảnh", "Image").to_string(), format!("{w} × {h}")),
+        Body::Files(f) => (k.body.words(), if f.len() > 1 { say!("{} tệp", "{} files", f.len()) } else { String::new() }),
         Body::Text(t) => two(t, |t| g.measure(t, 12.5, 500) <= room),
     };
-    let what = match kind { Kind::Text => "Chữ", Kind::Link => "Liên kết", Kind::Color(_) => "Màu", Kind::Files => "Tệp", Kind::Image => "Ảnh" };
-    let sub = format!("{}{what} · {}", if k.pinned { "Đã ghim · " } else { "" }, clip::ago(clip::now().saturating_sub(k.at)));
+    let what = match kind { Kind::Text => tr("Chữ", "Text"), Kind::Link => tr("Liên kết", "Link"), Kind::Color(_) => tr("Màu", "Colour"), Kind::Files => tr("Tệp", "Files"), Kind::Image => tr("Ảnh", "Image") };
+    let sub = format!("{}{what} · {}", if k.pinned { tr("Đã ghim · ", "Pinned · ") } else { "" }, clip::ago(clip::now().saturating_sub(k.at)));
     g.sprite(IN, h, |c| {
         c.fill(0.0, 0.0, IN, h, 13.0, white(0.055));
         match (&*k.body, kind) {

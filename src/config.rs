@@ -30,6 +30,8 @@ pub struct Config {
     pub bar: u8,
     /// 0 calm, 1 as designed, 2 quick.
     pub pace: u8,
+    /// "vi" or "en"; empty follows Windows.
+    pub lang: String,
     pub sound: bool,
     pub ring: u8,
     pub snooze: u32,
@@ -41,7 +43,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config { magnify: true, genie: true, autohide: true, ram_auto: true, ram_threshold: 88,
-                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, sound: true, ring: 0, snooze: 5, icon: 40.0, zoom: 1.6, pins: None }
+                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, lang: String::new(), sound: true, ring: 0, snooze: 5, icon: 40.0, zoom: 1.6, pins: None }
     }
 }
 
@@ -74,6 +76,7 @@ impl Config {
                 "hide_ms" => if let Ok(n) = v.parse::<u32>() { c.hide_ms = n.clamp(100, 5000) },
                 "bar" => if let Ok(n) = v.parse::<u8>() { c.bar = n & 127 },
                 "pace" => if let Ok(n) = v.parse::<u8>() { c.pace = n.min(2) },
+                "lang" => c.lang = if matches!(v, "vi" | "en") { v.into() } else { String::new() },
                 "sound" => c.sound = b,
                 "ring" => if let Ok(n) = v.parse::<u8>() { c.ring = n.min(4) },
                 "snooze" => if let Ok(n) = v.parse::<u32>() { c.snooze = n.clamp(1, 120) },
@@ -96,7 +99,7 @@ impl Config {
         let mut s = format!(
             "# Lumen\nmagnify = {}\ngenie = {}\nautohide = {}\nram_auto = {}\nram_threshold = {}\nram_cooldown_s = {}\nlean = {}\nwin_v = {}\nicon = {}\nzoom = {}\n",
             self.magnify, self.genie, self.autohide, self.ram_auto, self.ram_threshold, self.ram_cooldown_s, self.lean, self.win_v, self.icon, self.zoom);
-        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nsound = {}\nring = {}\nsnooze = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.sound, self.ring, self.snooze);
+        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nlang = {}\nsound = {}\nring = {}\nsnooze = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.lang, self.sound, self.ring, self.snooze);
         for k in &self.ram_keep { s += &format!("ram_keep = {k}\n"); }
         if let Some(pins) = &self.pins {
             s += "pins = set\n";
@@ -106,7 +109,14 @@ impl Config {
     }
 
     pub fn shows(&self, s: Show) -> bool { self.bar & s as u8 != 0 }
-    pub fn load() -> Config { fs::read_to_string(dir().join("config.txt")).map(|t| Config::parse(&t)).unwrap_or_default() }
+    pub fn load() -> Config {
+        fs::read_to_string(dir().join("config.txt")).map(|t| {
+            let mut c = Config::parse(&t);
+            // settings from before there was a choice belong to someone who has been reading Vietnamese
+            if !t.lines().any(|l| l.starts_with("lang")) { c.lang = "vi".into(); }
+            c
+        }).unwrap_or_default()
+    }
 
     pub fn save(&self) {
         let _ = fs::create_dir_all(dir());
@@ -121,7 +131,7 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut c = Config::default();
-        c.genie = false; c.lean = false; c.ram_keep = vec!["zalo.exe".into()]; c.ram_threshold = 70;
+        c.lang = "en".into(); c.genie = false; c.lean = false; c.ram_keep = vec!["zalo.exe".into()]; c.ram_threshold = 70;
         c.pins = Some(vec![Pin { name: "Tệp".into(), launch: r"C:\Windows\explorer.exe".into(), key: "exe:explorer.exe".into() }]);
         assert_eq!(Config::parse(&c.to_text()), c);
         c.pins = Some(vec![]);

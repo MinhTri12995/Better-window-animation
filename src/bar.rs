@@ -1,4 +1,5 @@
 //! The thin menu bar on top.
+use crate::lang::tr;
 use crate::{config::Show, gfx::*, motion::Spring};
 use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::HWND};
 
@@ -109,7 +110,7 @@ impl Bar {
         parts.push((Hit::Quick, net.into(), String::new()));
         if let Some(v) = i.vol { parts.push((Hit::Volume, match v { 0 => "\u{E74F}", 1..=33 => "\u{E993}", 34..=66 => "\u{E994}", _ => "\u{E995}" }.into(), String::new())); }
         if on(Show::Cpu) { parts.push((Hit::Cpu, "\u{EEA1}".into(), format!("{}%", i.cpu))); }
-        if on(Show::Ram) { parts.push((Hit::Ram, "\u{E950}".into(), if i.cleaning { "Đang dọn…".into() } else if on(Show::Gb) { format!("{}%  {}", i.ram, i.ram_gb) } else { format!("{}%", i.ram) })); }
+        if on(Show::Ram) { parts.push((Hit::Ram, "\u{E950}".into(), if i.cleaning { tr("Đang dọn…", "Cleaning…").into() } else if on(Show::Gb) { format!("{}%  {}", i.ram, i.ram_gb) } else { format!("{}%", i.ram) })); }
         if on(Show::Clip) { parts.push((Hit::Clip, "\u{F0E3}".into(), String::new())); }
         if on(Show::Bell) { parts.push((Hit::Bell, "\u{EA8F}".into(), i.bell.clone())); }
         parts.push((Hit::Tray, "\u{E70E}".into(), String::new()));

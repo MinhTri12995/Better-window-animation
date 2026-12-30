@@ -1,4 +1,5 @@
 //! The memory card under the menu bar.
+use crate::{lang::tr, say};
 use crate::{card::{Card, M, W}, gfx::*, ram::{size, Use}, startup::{Entry, LIMIT}};
 use std::{collections::HashMap, rc::Rc};
 use windows::{core::*, Win32::Foundation::HWND};
@@ -77,7 +78,7 @@ impl Panel {
         let _ = g.redraw(&self.card.sf, g.s, |c| {
             c.fill(X, 13.0, 184.0, 26.0, 9.0, white(0.09));
             c.fill(X + if self.starts { 92.0 } else { 0.0 } + 2.0, 15.0, 88.0, 22.0, 7.5, white(0.2));
-            for (n, t) in ["Bộ nhớ", "Tự chạy"].iter().enumerate() {
+            for (n, t) in [tr("Bộ nhớ", "Memory"), tr("Tự chạy", "Startup")].iter().enumerate() {
                 c.text(t, X + n as f32 * 92.0, 13.0, 92.0, 25.0, 12.5, 600, Align::Center, white(if self.starts == (n == 1) { 1.0 } else { 0.6 }));
             }
             let switch = |c: &Cv, y: f32, on: bool| {
@@ -85,43 +86,43 @@ impl Panel {
                 c.fill(W - X - if on { 20.0 } else { 36.0 }, y + 2.0, 18.0, 18.0, 9.0, WHITE);
             };
             if self.starts {
-                c.text("App tự mở cùng Windows", X, 44.0, 200.0, 18.0, 12.0, 500, Align::Left, white(0.6));
-                c.text(&format!("{} đang bật", v.starts.iter().filter(|e| e.on).count()), W - X - 100.0, 44.0, 100.0, 18.0, 12.0, 500, Align::Right, white(0.6));
+                c.text(tr("App tự mở cùng Windows", "Apps that open with Windows"), X, 44.0, 200.0, 18.0, 12.0, 500, Align::Left, white(0.6));
+                c.text(&say!("{} đang bật", "{} on", v.starts.iter().filter(|e| e.on).count()), W - X - 100.0, 44.0, 100.0, 18.0, 12.0, 500, Align::Right, white(0.6));
                 for (n, e) in v.starts.iter().skip(self.scroll).take(LINES).enumerate() {
                     let y = LIST + n as f32 * LINE;
                     if self.over == Some(Act::Switch(n)) { c.fill(X - 6.0, y, IN + 12.0, LINE - 1.0, 8.0, white(0.08)); }
                     if let Some(im) = v.imgs.get(&e.icon) { c.image(im, X, y + 8.0, 22.0, 22.0); } else { c.fill(X, y + 8.0, 22.0, 22.0, 5.0, white(0.12)); }
                     c.text(&e.name, X + 32.0, y + 2.0, 214.0, 19.0, 12.5, 500, Align::Left, white(if e.on { 0.95 } else { 0.6 }));
                     let when = match (e.needed, e.opened, e.idle) {
-                        (true, ..) => "Nên giữ, không bị tự tắt".to_string(),
-                        (_, true, 0) => "Dùng hôm nay".into(),
-                        (_, true, d) => format!("{d} ngày chưa dùng"),
-                        (_, _, 0) => "Mới bắt đầu theo dõi".into(),
-                        (_, _, d) => format!("Chưa mở lần nào trong {d} ngày"),
+                        (true, ..) => tr("Nên giữ, không bị tự tắt", "Best kept, never turned off by itself").to_string(),
+                        (_, true, 0) => tr("Dùng hôm nay", "Used today").into(),
+                        (_, true, d) => say!("{d} ngày chưa dùng", "Not used for {d} days"),
+                        (_, _, 0) => tr("Mới bắt đầu theo dõi", "Just started watching").into(),
+                        (_, _, d) => say!("Chưa mở lần nào trong {d} ngày", "Never opened in {d} days"),
                     };
                     c.text(&when, X + 32.0, y + 19.0, 214.0, 16.0, 11.0, 400, Align::Left, white(0.48));
                     switch(c, y + 8.0, e.on);
                 }
-                if v.starts.is_empty() { c.text("Không có app nào", X, 200.0, IN, 24.0, 12.5, 500, Align::Center, white(0.5)); }
+                if v.starts.is_empty() { c.text(tr("Không có app nào", "No apps"), X, 200.0, IN, 24.0, 12.5, 500, Align::Center, white(0.5)); }
                 if v.starts.len() > LINES {
                     let (all, h) = (v.starts.len() as f32, LINES as f32 * LINE);
                     c.fill(W - 8.0, LIST + h * self.scroll as f32 / all, 3.0, h * LINES as f32 / all, 1.5, white(0.25));
                 }
-                c.text(&format!("Tự tắt app {LIMIT} ngày không dùng"), X, 426.0, 240.0, 24.0, 12.5, 500, Align::Left, white(0.9));
+                c.text(&say!("Tự tắt app {LIMIT} ngày không dùng", "Turn off apps unused for {LIMIT} days"), X, 426.0, 240.0, 24.0, 12.5, 500, Align::Left, white(0.9));
                 switch(c, 427.0, v.lean);
                 c.text(v.lean_note.0, X, 459.0, IN, 18.0, 12.0, 600, Align::Left, white(0.88));
                 c.text(v.lean_note.1, X, 477.0, IN, 18.0, 11.5, 400, Align::Left, white(0.55));
                 return;
             }
             c.text(&format!("{:.0}%", pct * 100.0), W - X - 100.0, 12.0, 100.0, 32.0, 24.0, 700, Align::Right, hue);
-            c.text(&format!("{used:.1} GB đang dùng trên {total:.1} GB"), X, 41.0, 220.0, 18.0, 12.5, 400, Align::Left, white(0.65));
+            c.text(&say!("{used:.1} GB đang dùng trên {total:.1} GB", "{used:.1} GB of {total:.1} GB in use"), X, 41.0, 220.0, 18.0, 12.5, 400, Align::Left, white(0.65));
             // what memory is made of
             let (a, b) = (IN * pct, IN * cached / total);
             c.fill(X, 70.0, IN, 10.0, 5.0, white(0.10));
             c.fill(X, 70.0, (a + b).min(IN), 10.0, 5.0, CACHE);
             c.fill(X, 70.0, a, 10.0, 5.0, hue);
             let free = (total - used - cached).max(0.0);
-            for (n, (t, k)) in [(format!("App {used:.1}"), hue), (format!("Đệm {cached:.1}"), CACHE), (format!("Trống {free:.1} GB"), white(0.35))].iter().enumerate() {
+            for (n, (t, k)) in [(say!("App {used:.1}", "Apps {used:.1}"), hue), (say!("Đệm {cached:.1}", "Cache {cached:.1}"), CACHE), (say!("Trống {free:.1} GB", "Free {free:.1} GB"), white(0.35))].iter().enumerate() {
                 let x = X + [0.0, 88.0, 180.0][n];
                 c.fill(x, 92.0, 7.0, 7.0, 3.5, *k);
                 c.text(t, x + 12.0, 86.0, 120.0, 19.0, 11.5, 500, Align::Left, white(0.7));
@@ -134,7 +135,7 @@ impl Panel {
                 let h = (p * 42.0).max(1.0);
                 c.fill(W - X - 2.0 - (i + 1) as f32 * step, 159.0 - h, step - 0.8, h, 1.0, [hue[0], hue[1], hue[2], 0.62]);
             }
-            c.text("Dùng nhiều nhất", X, 170.0, 200.0, 20.0, 12.0, 600, Align::Left, white(0.55));
+            c.text(tr("Dùng nhiều nhất", "Using the most"), X, 170.0, 200.0, 20.0, 12.0, 600, Align::Left, white(0.55));
             let max = self.top.first().map_or(1, |t| t.bytes).max(1) as f32;
             for (n, u) in self.top.iter().take(5).enumerate() {
                 let y = ROWS + n as f32 * ROW;
@@ -145,16 +146,16 @@ impl Panel {
                 c.fill(X + 30.0, y + 25.0, IN - 30.0, 2.5, 1.2, white(0.08));
                 c.fill(X + 30.0, y + 25.0, (IN - 30.0) * u.bytes as f32 / max, 2.5, 1.2, [ACCENT[0], ACCENT[1], ACCENT[2], 0.8]);
                 if over { c.glyph("\u{E711}", W - X - 20.0, y + 2.0, 20.0, 20.0, 10.0, if self.over == Some(Act::Close(n)) { [1.0, 0.45, 0.4, 1.0] } else { white(0.7) }); }
-                let tag = if v.keep.contains(&u.exe) { "giữ · " } else if u.hidden { "ngầm · " } else { "" };
+                let tag = if v.keep.contains(&u.exe) { tr("giữ · ", "kept · ") } else if u.hidden { tr("ngầm · ", "hidden · ") } else { "" };
                 c.text(&format!("{tag}{}", size(u.bytes)), W - X - 120.0 - if over { 24.0 } else { 0.0 }, y + 2.0, 120.0, 20.0, 12.5, 500, Align::Right, white(0.7));
             }
             let lit = |a: Act| self.over == Some(a) && !v.cleaning;
             c.fill(X, 378.0, 190.0, 36.0, 10.0, [0.22, 0.50, 0.95, if v.cleaning { 0.4 } else if lit(Act::Clean) { 1.0 } else { 0.85 }]);
-            c.text(if v.cleaning { "Đang dọn…" } else { "Dọn ngay" }, X, 377.0, 190.0, 36.0, 13.5, 600, Align::Center, WHITE);
+            c.text(if v.cleaning { tr("Đang dọn…", "Cleaning…") } else { tr("Dọn ngay", "Clean now") }, X, 377.0, 190.0, 36.0, 13.5, 600, Align::Center, WHITE);
             c.fill(X + 200.0, 378.0, 100.0, 36.0, 10.0, white(if lit(Act::Deep) { 0.2 } else { 0.11 }));
             c.glyph("\u{EA18}", X + 210.0, 378.0, 16.0, 36.0, 13.0, white(0.85));
-            c.text("Dọn sâu", X + 230.0, 377.0, 66.0, 36.0, 12.5, 600, Align::Left, white(0.92));
-            c.text("Tự dọn khi trên", X, 426.0, 140.0, 24.0, 12.5, 500, Align::Left, white(0.9));
+            c.text(tr("Dọn sâu", "Deep"), X + 230.0, 377.0, 66.0, 36.0, 12.5, 600, Align::Left, white(0.92));
+            c.text(tr("Tự dọn khi trên", "Clean above"), X, 426.0, 140.0, 24.0, 12.5, 500, Align::Left, white(0.9));
             for (x, t, a) in [(164.0, "−", Act::Less), (230.0, "+", Act::More)] {
                 c.fill(x, 427.0, 22.0, 22.0, 7.0, white(if lit(a) { 0.24 } else { 0.11 }));
                 c.text(t, x, 425.0, 22.0, 23.0, 14.0, 600, Align::Center, WHITE);

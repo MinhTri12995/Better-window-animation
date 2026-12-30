@@ -1,70 +1,81 @@
 # Lumen
 
-Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 1 MB, không cần cài thêm gì.
+**English** · [Tiếng Việt](README.vi.md)
 
-## Có gì bên trong
+A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in Rust, one exe of about 1 MB, nothing else to install.
 
-- **Dock**: phóng to icon theo chuột, kéo thả để sắp xếp, tự ẩn khi làm việc và hiện lại khi đưa chuột xuống đáy màn hình.
-- **Hiệu ứng ẩn và mở lại**: cửa sổ bay vào icon của nó trên dock. Khi mở lại, hình chụp của cửa sổ bay ra ngay và che đến khi app vẽ xong. Hình chỉ nằm trong RAM, không ghi ra ổ đĩa.
-- **Theo Hz của màn hình**: chuyển động cùng tốc độ trên màn hình 60, 120, 144 hay 165 Hz.
-- **Thanh menu**: tên app đang mở, RAM, CPU, clipboard, báo thức, âm lượng, mạng, pin, giờ. Ẩn hiện từng mục tuỳ ý.
-- **Clipboard**: Win+V mở lịch sử chữ, ảnh, liên kết và tệp. Tìm không cần dấu, ghim, bấm để dán. Bỏ qua mật khẩu mà app đánh dấu riêng tư. Lịch sử lưu trên máy có mã hoá.
-- **Tác vụ**: CPU và RAM của từng app, đóng, tắt hẳn hoặc dọn riêng.
-- **Báo thức, nhắc hẹn, đếm ngược**: gõ một câu như "mai 9h họp nhóm" hay "20 phút nữa lấy đồ". Máy tắt thì không reo được, Lumen báo lại khi máy mở.
-- **Bảng cài đặt**: bảy trang, đổi gì thấy ngay.
-- **Control Center**: Wi-Fi, Bluetooth, nền tối, nhạc đang phát, độ sáng, âm lượng và pin trong một bảng. Bấm Wi-Fi hoặc Bluetooth, ô nở ra thành danh sách mạng, thiết bị.
-- **Lịch**: bấm vào giờ để xem lịch tháng kèm ngày âm và ngày lễ Việt Nam.
-- **Launchpad**: mọi app trong một lưới, gõ để tìm, không cần dấu ("cai dat" ra "Cài đặt").
-- **Bộ nhớ**: xem app nào ngốn RAM, dọn bằng một nút hoặc tự dọn khi vượt ngưỡng. Lần tự dọn nào ít hiệu quả thì lần sau tự giãn ra.
-- **Tự chạy**: danh sách app mở cùng Windows, gạt để tắt. App 7 ngày không dùng được tự tắt khỏi danh sách này và chỉ chạy khi bạn mở.
+## What it does
 
-## Dọn RAM hoạt động thế nào
+- **Dock**: icons grow under the cursor, drag to reorder, hides while you work and returns when the mouse touches the bottom edge.
+- **Minimize and restore**: windows fly into their dock icon. On the way back, a picture of the window flies out at once and covers for the app until it has drawn itself. The picture stays in memory and is never written to disk.
+- **Any refresh rate**: motion runs at the same speed on every screen, whatever its Hz.
+- **Menu bar**: the app in front, RAM, CPU, clipboard, alarms, volume, network, battery, clock. Hide what you don't need.
+- **Moon menu**: tasks, alarms, clipboard, settings, lock and power in one small panel.
+- **Control Center**: Wi-Fi, Bluetooth, dark mode, music, brightness, volume and battery. The Wi-Fi and Bluetooth tiles open into lists of networks and devices.
+- **Clipboard**: Win+V opens a history of text, images, links and files. Search, pin, click to paste. Copies that an app marks as private, such as passwords, are left out. The history is stored encrypted on your PC.
+- **Tasks**: CPU and RAM per app, with close, end and clean.
+- **Alarms, reminders, timers**: type a line such as "tomorrow 9am meeting" or "in 20 min tea". A PC that is off cannot ring; Lumen tells you what you missed.
+- **Memory**: see which apps use the most, clean with one button or automatically above a limit you set.
+- **Startup**: apps that open with Windows, each with a switch. Those unused for 7 days are switched off and run only when you open them.
+- **Launchpad**: all apps in one grid, type to search.
+- **Calendar**: a month view with the Vietnamese lunar date and holidays.
+- **Two languages**: English and Vietnamese, under Settings, General.
 
-Lumen yêu cầu các app nền đang rảnh trả lại phần bộ nhớ chúng không dùng tới. Nó không đụng vào app đang mở trước mặt, app đang bận, app bạn đã chọn giữ, hay các phần của Windows. Con số hiển thị là lượng RAM trống cả máy tăng thêm, đo lại sau 20 giây khi các app đã lấy lại phần chúng cần.
+## How the memory cleaner works
 
-"Dọn sâu" xoá thêm phần bộ nhớ đệm ít giá trị nhất của Windows, nên Windows sẽ hỏi quyền quản trị mỗi lần.
+Lumen asks idle background apps to give back memory they are not using. It leaves alone the app in front, busy apps, apps you chose to protect, and parts of Windows. The figure it shows is how much free memory the whole PC gained, measured again after 20 seconds, once apps have taken back what they need. If an automatic clean brings little, the next one waits longer.
 
-Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lại lúc nào cũng được. Bộ gõ, VPN, bảo mật, driver, đồng bộ và trình cập nhật không bao giờ bị tự tắt. Mọi dữ liệu nằm lại trên máy, Lumen không gửi gì ra ngoài.
+"Deep" also drops the least valuable part of the Windows cache, so Windows asks for administrator rights each time.
 
-## Cài đặt
+Startup switches are the same ones Task Manager uses and can be turned back on at any time. Input methods, VPNs, security, drivers, sync and updaters are never switched off automatically. Your data stays on your PC; Lumen sends nothing anywhere.
+
+## Install
+
+Build it (below), then:
 
 ```powershell
-lumen.exe --install     # cài cho người dùng hiện tại, không cần quyền quản trị
-lumen.exe --uninstall   # gỡ
-lumen.exe --quit        # thoát, trả lại taskbar của Windows
-lumen.exe --restore     # hiện lại taskbar nếu có sự cố
+lumen.exe --install     # for the current user, no administrator rights
+lumen.exe --uninstall
+lumen.exe --quit        # quits and brings the Windows taskbar back
+lumen.exe --restore     # shows the taskbar again if something went wrong
 ```
 
-Bấm biểu tượng trăng ở góc trái rồi chọn "Cài đặt Lumen…", hoặc sửa `%LOCALAPPDATA%\Lumen\config.txt`.
+Settings are behind the moon at the top left, or in `%LOCALAPPDATA%\Lumen\config.txt`.
 
-## Tự build
+## Build
 
-Cần Rust với toolchain `x86_64-pc-windows-gnu`, thêm `windres` để có icon.
+Needs Rust with the `x86_64-pc-windows-gnu` toolchain, plus `windres` for the icon.
 
 ```powershell
 cargo test
 cargo build --release
 ```
 
-## Mã nguồn
+## Good to know
 
-| File | Nhiệm vụ |
+- Made for Windows 11 and tested on one laptop with integrated graphics, at 60, 120 and 144 Hz. Reports from other PCs are welcome.
+- Only the main screen gets a dock and a menu bar.
+- Lumen draws with the CPU, so it does not wake a separate graphics card.
+- A small second process brings the Windows taskbar back if Lumen ever crashes.
+
+## Source
+
+| File | Job |
 | --- | --- |
-| `main.rs` | vòng lặp chính, sự kiện, menu |
-| `gfx.rs` | vẽ bằng Windows.UI.Composition và Direct2D |
-| `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
-| `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
-| `clip.rs`, `clips.rs` | lịch sử clipboard và bảng của nó |
-| `tasks.rs`, `rows.rs` | trình quản lý tác vụ, danh sách có chuyển động |
-| `alarm.rs`, `bells.rs` | báo thức: hiểu câu gõ vào, hẹn giờ; bảng và thông báo |
-| `prefs.rs` | bảng cài đặt |
-| `device.rs` | Wi-Fi, Bluetooth, độ sáng, nền tối, nhạc |
-| `net.rs` | danh sách mạng Wi-Fi và thiết bị Bluetooth |
-| `genie.rs`, `flight.rs`, `shot.rs` | cửa sổ bay vào dock, bay ra lại, và hình chụp cho lúc bay ra |
-| `motion.rs` | lò xo và nhịp khung hình, không phụ thuộc Hz |
-| `ram.rs` | đo và dọn bộ nhớ |
-| `startup.rs` | app tự chạy và theo dõi app ít dùng |
-| `sys.rs` | mọi thứ hỏi Windows: cửa sổ, icon, taskbar, pin, âm thanh |
-| `install.rs`, `config.rs` | cài đặt, gỡ, file cấu hình |
+| `main.rs` | main loop and events |
+| `gfx.rs`, `motion.rs` | drawing with Windows.UI.Composition and Direct2D; springs and frame pacing |
+| `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, menu bar, Launchpad, memory card |
+| `card.rs`, `rows.rs`, `menu.rs` | the glass card and moving list others build on; menus |
+| `control.rs`, `device.rs`, `net.rs` | Control Center, radios, brightness, music, networks |
+| `clip.rs`, `clips.rs` | clipboard history and its card |
+| `tasks.rs`, `ram.rs`, `startup.rs` | tasks, measuring and cleaning memory, startup apps |
+| `alarm.rs`, `bells.rs`, `calendar.rs` | alarms and the sentences they understand, calendar |
+| `genie.rs`, `flight.rs`, `shot.rs` | windows flying in and out |
+| `prefs.rs`, `config.rs`, `lang.rs`, `install.rs` | settings, languages, installing |
+| `sys.rs` | everything asked of Windows |
 
-Lumen vẽ bằng CPU nên không đánh thức card đồ hoạ rời. Một tiến trình nhỏ đi kèm sẽ trả lại taskbar của Windows nếu Lumen gặp sự cố.
+## Who made it
+
+TriNguyen had the idea, made the decisions and uses it every day. Claude wrote the code and tested it. We built it together from the first line.
+
+[MIT licence](LICENSE).

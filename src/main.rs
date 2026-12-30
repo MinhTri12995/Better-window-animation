@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
-mod bar; mod calendar; mod alarm; mod bells; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod flight; mod genie; mod gfx; mod install; mod motion; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
+use crate::lang::tr;
+mod bar; mod calendar; mod alarm; mod bells; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod flight; mod genie; mod gfx; mod install; mod lang; mod menu; mod motion; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
 
 use bar::{Bar, Hit};
 use config::{Config, Show};
@@ -123,7 +124,7 @@ fn worker(rx: Receiver<Req>, out: Out, slow: bool) {
 struct Lumen {
     cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
-    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>)>,
+    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>)>,
     /// The picture of the hidden window the cursor is over, ready to fly.
     pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
     clips: Vec<clip::Clip>, clip_tx: Sender<clip::Ask>, back: HWND,
@@ -143,6 +144,7 @@ impl Lumen {
             let s = GetDpiForSystem() as f32 / 96.0;
             let g = Gfx::new(s)?;
             let mut cfg = Config::load();
+            lang::choose(&cfg.lang);
             if cfg.pins.is_none() { cfg.pins = Some(sys::default_pins()); cfg.save(); }
             let main = CreateWindowExW(WS_EX_TOOLWINDOW, w!("LumenMain"), w!("Lumen"), WS_POPUP, 0, 0, 0, 0, None, None, None, None)?;
             let vh = (dock::view_height(cfg.icon, cfg.zoom) * s).ceil() as i32;
@@ -173,11 +175,11 @@ impl Lumen {
             let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(main);
             clip::listen(main);
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
-                cleaning: false, last_clean: None, note: ("Chưa dọn lần nào".into(), "Bấm vào một app để dọn, đóng hoặc giữ riêng app đó".into()), waits: 1, usage: startup::Usage::load(), starts: vec![], lean_note: ("App bị tắt vẫn còn trên máy".into(), "Nó chỉ chạy khi bạn mở. Gạt lại là bật như cũ".into()), hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
+                cleaning: false, last_clean: None, note: notes().0, waits: 1, usage: startup::Usage::load(), starts: vec![], lean_note: notes().1, hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
                 pad_px: pad::icon_px(s),
             };
             l.apply();
@@ -233,7 +235,7 @@ impl Lumen {
             if let Some(p) = sys::proc_path(sys::pid_of(h)) { if self.usage.saw(&p) { self.usage.save(); } self.used.insert(sys::file_name(&p), Instant::now()); }
             self.front_name();
         } else if matches!(sys::class_of(h).as_str(), "Progman" | "WorkerW") {
-            (self.bar.info.app, self.bar.info.title) = ("Màn hình nền".into(), String::new());
+            (self.bar.info.app, self.bar.info.title) = (tr("Màn hình nền", "Desktop").into(), String::new());
         }
         self.bar.draw(&self.g);
         self.dirty.get_or_insert_with(Instant::now);
@@ -390,33 +392,38 @@ impl Lumen {
     }
 
     fn row_menu(&mut self, n: usize) {
-        let Some((h, u)) = self.panel.as_ref().and_then(|p| Some((p.card.h, p.top.get(n)?.clone()))) else { return };
+        let Some(u) = self.panel.as_ref().and_then(|p| p.top.get(n).cloned()) else { return };
         let keep = self.cfg.ram_keep.contains(&u.exe);
-        let mut m = vec![(1, "Dọn riêng app này".to_string(), false), (2, "Không bao giờ dọn app này".into(), keep)];
+        let mut m = vec![(11, tr("Dọn riêng app này", "Clean only this app").to_string(), false), (12, tr("Không bao giờ dọn app này", "Never clean this app").into(), keep)];
         if ram::may_end(&u.exe, &u.path) {
             m.push((0, String::new(), false));
-            if !u.hidden { m.push((3, "Đóng app".into(), false)); }
-            m.push((4, "Tắt hẳn…".into(), false));
+            if !u.hidden { m.push((13, tr("Đóng app", "Close app").into(), false)); }
+            m.push((14, tr("Tắt hẳn…", "End it…").into(), false));
         }
-        match self.popup(h, &m) {
-            1 => self.clean(false, false, Some(u.exe)),
-            2 => {
-                if keep { self.cfg.ram_keep.retain(|k| *k != u.exe); } else { self.cfg.ram_keep.push(u.exe); }
+        self.popup(menu::For::Row(n, u), &m);
+    }
+
+    fn row_chosen(&mut self, c: usize, n: usize, u: ram::Use) {
+        match c {
+            11 => self.clean(false, false, Some(u.exe)),
+            12 => {
+                if self.cfg.ram_keep.contains(&u.exe) { self.cfg.ram_keep.retain(|k| *k != u.exe); } else { self.cfg.ram_keep.push(u.exe); }
                 self.cfg.save();
                 self.draw_panel();
             }
-            3 => self.panel_act(Act::Close(n)),
-            4 => self.end_app(u),
+            // the list may have changed order since
+            13 => { let n = self.panel.as_ref().and_then(|p| p.top.iter().position(|t| t.exe == u.exe)).unwrap_or(n); self.panel_act(Act::Close(n)); }
+            14 => self.end_app(u),
             _ => {}
         }
     }
 
     fn end_app(&mut self, u: ram::Use) {
         let Some(h) = self.panel.as_ref().map(|p| p.card.h) else { return };
-        let t = wide(&format!("Tắt hẳn {}?\n\nNhững gì chưa lưu trong app này sẽ mất.", u.title));
+        let t = wide(&say!("Tắt hẳn {}?\n\nNhững gì chưa lưu trong app này sẽ mất.", "End {}?\n\nAnything not saved in it will be lost.", u.title));
         if unsafe { MessageBoxW(Some(h), pw(&t), w!("Lumen"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST) } != IDOK { return; }
         let n = ram::end(&u.exe);
-        self.note = if n > 0 { (format!("Đã tắt hẳn {}", u.title), format!("Trả lại khoảng {}", ram::size(u.bytes))) } else { (format!("Windows không cho tắt {}", u.title), "App này chạy với quyền quản trị".into()) };
+        self.note = if n > 0 { (say!("Đã tắt hẳn {}", "Ended {}", u.title), say!("Trả lại khoảng {}", "About {} given back", ram::size(u.bytes))) } else { (say!("Windows không cho tắt {}", "Windows did not allow ending {}", u.title), tr("App này chạy với quyền quản trị", "It runs as administrator").into()) };
         self.ask_top();
         self.draw_panel();
     }
@@ -478,7 +485,7 @@ impl Lumen {
                     // the main thread may have noted newer uses meanwhile
                     self.usage.merge(u);
                     self.usage.save();
-                    if !off.is_empty() { self.lean_note = (format!("Đã tự tắt: {}", off.join(", ")), "Lâu rồi bạn không mở. Gạt lại nếu vẫn cần".into()); }
+                    if !off.is_empty() { self.lean_note = (say!("Đã tự tắt: {}", "Turned off: {}", off.join(", ")), tr("Lâu rồi bạn không mở. Gạt lại nếu vẫn cần", "Not opened for a while. Flip back if needed").into()); }
                     self.want_top_icons();
                     self.draw_panel();
                 }
@@ -522,9 +529,9 @@ impl Lumen {
                 let Some(u) = self.panel.as_ref().and_then(|p| p.top.get(n)).cloned() else { return };
                 if !ask_close(&u.exe) {
                     if ram::may_end(&u.exe, &u.path) { return self.end_app(u); }
-                    self.note = (format!("{} thuộc về Windows", u.title), "Tắt nó có thể làm máy lỗi nên Lumen để yên".into());
+                    self.note = (say!("{} thuộc về Windows", "{} is part of Windows", u.title), tr("Tắt nó có thể làm máy lỗi nên Lumen để yên", "Ending it could break things, so Lumen won't").into());
                 } else {
-                    self.note = (format!("Đã yêu cầu đóng {}", u.title), String::new());
+                    self.note = (say!("Đã yêu cầu đóng {}", "Asked {} to close", u.title), String::new());
                 }
                 self.draw_panel();
             }
@@ -540,8 +547,8 @@ impl Lumen {
                 let n = n + self.panel.as_ref().map_or(0, |p| p.scroll);
                 let Some(e) = self.starts.get_mut(n) else { return };
                 let on = !e.on;
-                self.lean_note = if e.set(on) { self.usage.wanted(e, on); (format!("{} {}", if on { "Đã bật lại" } else { "Đã tắt" }, e.name), if on { "App sẽ tự mở cùng Windows" } else { "Từ lần mở máy sau, app chỉ chạy khi bạn mở" }.into()) }
-                    else { (format!("Windows không cho đổi {}", e.name), String::new()) };
+                self.lean_note = if e.set(on) { self.usage.wanted(e, on); (format!("{} {}", if on { tr("Đã bật lại", "Turned on:") } else { tr("Đã tắt", "Off") }, e.name), if on { tr("App sẽ tự mở cùng Windows", "It opens with Windows again") } else { tr("Từ lần mở máy sau, app chỉ chạy khi bạn mở", "From the next start it runs only when opened") }.into()) }
+                    else { (say!("Windows không cho đổi {}", "Windows did not allow changing {}", e.name), String::new()) };
                 self.draw_panel();
             }
         }
@@ -609,9 +616,9 @@ impl Lumen {
         if a == tasks::Act::Windows { c.card.closing = true; return sys::open("taskmgr.exe", ""); }
         let Some(t) = c.chosen().cloned() else { return };
         match a {
-            tasks::Act::Quit if t.open => c.note = { ask_close(&t.exe); format!("Đã yêu cầu {} đóng lại", t.title) },
-            tasks::Act::End if t.may_end => c.note = if ram::end(&t.exe) > 0 { format!("Đã tắt hẳn {}, trả lại {}", t.title, ram::size(t.bytes)) } else { format!("Windows không cho tắt {}", t.title) },
-            tasks::Act::Trim if t.may_end => { c.note = format!("Đang dọn {}, RAM sẽ giảm sau vài giây", t.title); self.clean(false, false, Some(t.exe)); }
+            tasks::Act::Quit if t.open => c.note = { ask_close(&t.exe); say!("Đã yêu cầu {} đóng lại", "Asked {} to close", t.title) },
+            tasks::Act::End if t.may_end => c.note = if ram::end(&t.exe) > 0 { say!("Đã tắt hẳn {}, trả lại {}", "Ended {}, {} given back", t.title, ram::size(t.bytes)) } else { say!("Windows không cho tắt {}", "Windows did not allow ending {}", t.title) },
+            tasks::Act::Trim if t.may_end => { c.note = say!("Đang dọn {}, RAM sẽ giảm sau vài giây", "Cleaning {}, memory drops in a few seconds", t.title); self.clean(false, false, Some(t.exe)); }
             tasks::Act::Folder if !t.path.is_empty() => { c.card.closing = true; return sys::open("explorer.exe", &format!("/select,\"{}\"", t.path)); }
             _ => return,
         }
@@ -771,7 +778,8 @@ impl Lumen {
         c.sure = None;
         let size = (self.cfg.icon, self.cfg.zoom);
         if prefs::set(&mut self.cfg, k, v) {
-            if matches!(k, Key::Icon | Key::Zoom | Key::Reset) && done { self.new_dock(); }
+            if k == Key::Lang { self.speak(); }
+            if matches!(k, Key::Icon | Key::Zoom | Key::Reset | Key::Lang) && done { self.new_dock(); }
             if k == Key::Hide || k == Key::Reset && size == (self.cfg.icon, self.cfg.zoom) { self.dock_edges(false); }
             if k == Key::Ring && self.cfg.sound { alarm::sound(prefs::RINGS[self.cfg.ring as usize % 5], false); }
             if k == Key::Lean && self.cfg.lean { self.ask_starts(true); }
@@ -788,6 +796,13 @@ impl Lumen {
             Key::Quit => self.quit = Some(false),
             _ => {}
         }
+    }
+
+    /// Says everything anew in the chosen language.
+    fn speak(&mut self) {
+        lang::choose(&self.cfg.lang);
+        (self.note, self.lean_note) = notes();
+        self.bar.info.clock = sys::clock();
     }
 
     fn clips_changed(&mut self, save: bool) {
@@ -1219,37 +1234,40 @@ impl Lumen {
         let mut m: Vec<(usize, String, bool)> = vec![];
         if let Some(i) = app {
             let it = &self.dock.items[i];
-            for (n, &h) in it.wins.iter().enumerate().take(12) { m.push((100 + n, sys::title_of(h).replace('&', "&&").chars().take(60).collect(), h == self.front)); }
+            for (n, &h) in it.wins.iter().enumerate().take(12) { m.push((100 + n, sys::title_of(h).chars().take(60).collect(), h == self.front)); }
             if !it.wins.is_empty() { m.push((0, String::new(), false)); }
-            m.push((1, "Mở cửa sổ mới".into(), false));
-            m.push((2, "Giữ trên dock".into(), it.pinned));
-            if !it.wins.is_empty() { m.push((3, if it.wins.len() > 1 { "Đóng tất cả cửa sổ".into() } else { "Đóng cửa sổ".into() }, false)); }
+            m.push((1, tr("Mở cửa sổ mới", "New window").into(), false));
+            m.push((2, tr("Giữ trên dock", "Keep in dock").into(), it.pinned));
+            if !it.wins.is_empty() { m.push((3, if it.wins.len() > 1 { tr("Đóng tất cả cửa sổ", "Close all windows").into() } else { tr("Đóng cửa sổ", "Close window").into() }, false)); }
         } else if i.is_some_and(|i| self.dock.items[i].kind == Kind::Trash) {
-            m.push((1, "Mở thùng rác".into(), false));
-            m.push((4, "Dọn sạch thùng rác…".into(), false));
+            m.push((1, tr("Mở thùng rác", "Open Recycle Bin").into(), false));
+            m.push((4, tr("Dọn sạch thùng rác…", "Empty Recycle Bin…").into(), false));
         } else {
             m = self.settings_menu();
         }
-        let c = self.popup(self.main, &m);
+        let from = i.map(|i| { let it = &self.dock.items[i]; (it.app.key.clone(), it.wins.iter().map(|h| h.0 as isize).collect()) });
+        self.popup(menu::For::Dock(from), &m);
+    }
+
+    fn dock_chosen(&mut self, c: usize, key: String, wins: Vec<isize>) {
+        // the dock may have changed since the menu opened
+        let i = self.dock.items.iter().position(|i| i.app.key == key);
         match c {
-            0 => {}
             1 => if let Some(i) = i { self.dock.launch(i) },
-            2 => if let Some(i) = app { let on = !self.dock.items[i].pinned; self.dock.pin(i, on); self.save_pins(); },
-            3 => if let Some(i) = app { for &h in &self.dock.items[i].wins { unsafe { let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } } },
+            2 => if let Some(i) = i { let on = !self.dock.items[i].pinned; self.dock.pin(i, on); self.save_pins(); },
+            3 => for h in wins { unsafe { let _ = PostMessageW(Some(HWND(h as _)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } },
             // Windows shows its own confirmation
             4 => unsafe { let _ = SHEmptyRecycleBinW(None, None, 0); },
-            n if n >= 100 => if let Some(i) = app { if let Some(&h) = self.dock.items[i].wins.get(n - 100) { sys::activate(h); } },
+            n if n >= 100 => if let Some(&h) = wins.get(n - 100) { sys::activate(HWND(h as _)); },
             n => self.setting(n),
         }
-        self.dock.cursor = None;
-        self.dock.wake();
     }
 
     fn save_pins(&mut self) { self.cfg.pins = Some(self.dock.pins()); self.cfg.save(); }
 
     fn settings_menu(&self) -> Vec<(usize, String, bool)> {
         let c = &self.cfg;
-        vec![(29, "Cài đặt Lumen…".into(), false), (0, String::new(), false), (20, "Phóng to icon khi rê chuột".into(), c.magnify), (22, "Tự ẩn dock".into(), c.autohide)]
+        vec![(29, tr("Cài đặt Lumen…", "Lumen settings…").into(), false), (0, String::new(), false), (20, tr("Phóng to icon khi rê chuột", "Magnify icons").into(), c.magnify), (22, tr("Tự ẩn dock", "Hide the dock").into(), c.autohide)]
     }
 
     fn setting(&mut self, n: usize) {
@@ -1271,38 +1289,94 @@ impl Lumen {
     }
 
     fn logo_menu(&mut self) {
-        let mut m: Vec<(usize, String, bool)> = [(29, "Cài đặt Lumen…"), (41, "Trình quản lý tác vụ"), (47, "Báo thức và nhắc hẹn"), (48, "Clipboard"), (0, ""), (40, "Cài đặt Windows"), (42, "File Explorer"), (25, "Hiện khay của Windows")].iter().map(|x| (x.0, x.1.to_string(), false)).collect();
-        m.extend([(0, ""), (43, "Khoá máy"), (44, "Ngủ"), (45, "Khởi động lại…"), (46, "Tắt máy…"), (0, ""), (27, "Thoát Lumen")].iter().map(|x| (x.0, x.1.to_string(), false)));
-        let sure = |t: PCWSTR| unsafe { MessageBoxW(Some(self.main), t, w!("Lumen"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK };
-        match self.popup(self.main, &m) {
+        // the press that closed it must not open it again
+        if std::mem::take(&mut self.shut) { return; }
+        self.show_menu(menu::For::Home, menu::home());
+    }
+
+    fn home_chosen(&mut self, c: usize) {
+        match c {
             40 => sys::open("ms-settings:", ""),
             41 => self.toggle_tasks(),
             47 => self.toggle_bells(),
             48 => self.toggle_clips(false),
-            42 => sys::open("explorer.exe", ""),
             43 => sys::open("rundll32.exe", "user32.dll,LockWorkStation"),
             44 => unsafe { let _ = SetSuspendState(0, 0, 0); },
-            45 => if sure(w!("Khởi động lại máy bây giờ?")) { sys::open("shutdown.exe", "/r /t 0") },
-            46 => if sure(w!("Tắt máy bây giờ?")) { sys::open("shutdown.exe", "/s /t 0") },
+            45 => sys::open("shutdown.exe", "/r /t 0"),
+            46 => sys::open("shutdown.exe", "/s /t 0"),
             n => self.setting(n),
         }
     }
 
-    fn popup(&self, owner: HWND, m: &[(usize, String, bool)]) -> usize {
-        unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return 0 };
-            for (id, t, on) in m {
-                let _ = if *id == 0 { AppendMenuW(menu, MF_SEPARATOR, 0, None) }
-                    else { AppendMenuW(menu, if *on { MF_STRING | MF_CHECKED } else { MF_STRING }, *id, pw(&wide(t))) };
+    fn popup(&mut self, from: menu::For, m: &[(usize, String, bool)]) { let l = menu::list(&self.g, m); self.show_menu(from, l); }
+
+    /// Under the moon, above the dock, or beside the cursor.
+    fn show_menu(&mut self, from: menu::For, l: (Vec<menu::Item>, f32, f32)) {
+        self.drop_menu();
+        let s = self.g.s;
+        let (w, h) = (l.1 + 2.0 * card::M, l.2 + 2.0 * card::M);
+        let mut c = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut c); }
+        let (cx, cy, sw, sh) = (c.x as f32 / s, c.y as f32 / s, self.sw as f32 / s, self.sh as f32 / s);
+        let (x, y, up) = match &from {
+            menu::For::Home => (-4.0, bar::H - 6.0, false),
+            menu::For::Dock(_) => (cx - w / 2.0, self.area.1 as f32 / s - h + 6.0, true),
+            menu::For::Row(..) => (cx - card::M, if cy + h > sh { cy - h + card::M } else { cy - card::M }, cy + h > sh),
+        };
+        let (x, y) = (x.clamp(-4.0, (sw - w + 4.0).max(0.0)), y.max(0.0));
+        let grow = if matches!(from, menu::For::Home) { 23.0 - x } else { (cx - x).clamp(0.0, w) };
+        let Ok(hw) = window(w!("Lumen menu"), TOOL, (x * s) as i32, (y * s) as i32, (w * s) as i32, (h * s) as i32) else { return };
+        let Ok(m) = menu::Menu::new(&self.g, hw, l, grow, up, from) else { unsafe { let _ = DestroyWindow(hw); } return };
+        self.menu = Some(m);
+        self.show_card(hw);
+    }
+
+    fn drop_menu(&mut self) { if let Some(m) = self.menu.take() { let h = m.card.h; drop(m); unsafe { let _ = DestroyWindow(h); } } }
+
+    /// Gives the keyboard back to where it was before the menu.
+    fn after_menu(&mut self) {
+        let Some(m) = &mut self.menu else { return };
+        m.card.closing = true;
+        let to = if let (menu::For::Row(..), Some(p)) = (&m.from, &self.panel) { p.card.h } else { self.front };
+        unsafe { if GetForegroundWindow() == m.card.h { let _ = SetForegroundWindow(to); } }
+        self.dock.cursor = None;
+        self.dock.wake();
+    }
+
+    fn menu_event(&mut self, h: HWND, m: u32, w: usize, x: f32, y: f32) {
+        let Some(k) = &mut self.menu else { return };
+        if k.card.closing { return; }
+        let hit = k.hit(x, y);
+        let mut go = None;
+        match m {
+            WM_ACTIVATE if w & 0xffff == 0 => {
+                let f = unsafe { GetForegroundWindow() };
+                if f == h { return; }
+                k.card.closing = true;
+                if let (menu::For::Row(..), Some(p)) = (&k.from, &mut self.panel) { if p.card.h != f { p.card.closing = true; } }
             }
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
-            let _ = SetForegroundWindow(owner);
-            let up = if p.y > self.sh / 2 { TPM_BOTTOMALIGN } else { TPM_TOPALIGN };
-            let r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | up, p.x, p.y, None, owner, None);
-            let _ = DestroyMenu(menu);
-            if r.0 == 0 && owner == self.main { let _ = SetForegroundWindow(self.front); }
-            r.0 as usize
+            WM_MOUSEMOVE => k.point(hit),
+            WM_MOUSELEAVE => k.point(None),
+            WM_LBUTTONUP | WM_RBUTTONUP => go = hit,
+            WM_KEYDOWN => match VIRTUAL_KEY(w as u16) {
+                VK_ESCAPE => return self.after_menu(),
+                VK_DOWN | VK_RIGHT | VK_TAB => k.arrow(1),
+                VK_UP | VK_LEFT => k.arrow(-1),
+                VK_RETURN | VK_SPACE => go = k.chosen(),
+                _ => {}
+            },
+            _ => {}
+        }
+        let Some(c) = go.and_then(|n| k.take(n)) else { return };
+        let from = std::mem::replace(&mut k.from, menu::For::Home);
+        let row = matches!(from, menu::For::Row(..));
+        if row { if let Some(p) = &self.panel { unsafe { let _ = SetForegroundWindow(p.card.h); } } }
+        self.after_menu();
+        match from {
+            menu::For::Home => self.home_chosen(c),
+            menu::For::Dock(None) => self.setting(c),
+            menu::For::Dock(Some((key, wins))) => self.dock_chosen(c, key, wins),
+            menu::For::Row(n, u) => self.row_chosen(c, n, u),
         }
     }
 
@@ -1359,13 +1433,18 @@ impl Lumen {
                 let (x, y) = (px / s, py / s);
                 if m == WM_MOUSEMOVE { self.track(h); }
                 if m == WM_MOUSELEAVE { self.tracked.remove(&(h.0 as isize)); }
+                // the dock and the bar never take the focus, so a press on them has to close an open menu
+                if m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN {
+                    self.shut = false;
+                    if let Some(k) = self.menu.as_mut().filter(|k| k.card.h != h && !k.card.closing) { k.card.closing = true; self.shut = h == self.bar_h && matches!(k.from, menu::For::Home); }
+                }
                 if h == self.main {
                     match m {
                         WM_TIMER => self.second(),
                         WM_CLOSE => self.quit = Some(false),
                         WM_CLIPBOARDUPDATE => { let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
-                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), n => self.open_prefs(n - 10) },
+                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), n if n < 10 => {} n => self.open_prefs(n - 10) },
                         TEST_TOGGLE => {
                             let t = HWND(w as _);
                             mark(if l == 1 { "hover" } else { "toggle" });
@@ -1440,13 +1519,15 @@ impl Lumen {
                         WM_LBUTTONUP => if let Some(again) = hit { self.answer(again); },
                         _ => {}
                     }
+                } else if self.menu.as_ref().is_some_and(|k| k.card.h == h) {
+                    self.menu_event(h, m, w, x, y);
                 } else if self.pop.as_mut().is_some_and(|p| p.card().h == h) {
                     self.pop_event(h, m, w, x, y);
                 } else if self.panel.as_ref().is_some_and(|p| p.card.h == h) {
                     let over = Panel::hit(self.panel.as_ref().unwrap().starts, x, y);
                     match m {
                         // a menu or a question of the card itself hands the focus back before this is read
-                        WM_ACTIVATE if w & 0xffff == 0 && unsafe { GetForegroundWindow() } != h => self.panel.as_mut().unwrap().card.closing = true,
+                        WM_ACTIVATE if w & 0xffff == 0 && { let f = unsafe { GetForegroundWindow() }; f != h && !self.menu.as_ref().is_some_and(|k| k.card.h == f) } => self.panel.as_mut().unwrap().card.closing = true,
                         WM_KEYDOWN if w == VK_ESCAPE.0 as usize => self.panel.as_mut().unwrap().card.closing = true,
                         WM_MOUSEMOVE => { let p = self.panel.as_mut().unwrap(); if p.over != over { p.over = over; self.draw_panel(); } }
                         WM_LBUTTONUP => if let Some(a) = over { self.panel_act(a) },
@@ -1492,7 +1573,7 @@ impl Lumen {
         let dt = dt * [0.72, 1.0, 1.4][self.cfg.pace.min(2) as usize];
         if self.genie.is_none() && self.flight.is_none() && self.dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(90)) { self.refresh(); }
         // hides shortly after the cursor left, so that slipping off for a moment does not close it
-        let held = self.dock.cursor.is_some() || self.press.is_some() || !self.cfg.autohide;
+        let held = self.dock.cursor.is_some() || self.press.is_some() || !self.cfg.autohide || self.menu.as_ref().is_some_and(|k| matches!(k.from, menu::For::Dock(_)));
         if held { self.seen = Instant::now(); }
         let hide = !held && self.seen.elapsed() > Duration::from_millis(self.cfg.hide_ms as u64);
         if hide != self.dock.hidden { self.dock.hidden = hide; self.dock.wake(); }
@@ -1513,6 +1594,7 @@ impl Lumen {
             let h = p.card().h;
             match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt), Pop::Clips(c) => c.step(&self.g, dt, &self.clips), Pop::Tasks(c) => c.step(&self.g, dt, &self.imgs), Pop::Bells(c) => c.step(&self.g, dt, &self.alarms), Pop::Prefs(c) => c.step(&self.g, dt, &self.cfg) } { Some(m) => moving |= m, None => { (self.pop, self.meter) = (None, None); self.g.trim(); unsafe { let _ = DestroyWindow(h); } } }
         }
+        if let Some(k) = &mut self.menu { match k.step(&self.g, dt) { Some(m) => moving |= m, None => self.drop_menu() } }
         if let Some(b) = &mut self.banner { match b.step(&self.g, dt) { Some(m) => moving |= m, None => { let h = b.h; self.banner = None; unsafe { let _ = DestroyWindow(h); } } } }
         if let Some(p) = &mut self.pad { match p.step(dt) { Some(m) => moving |= m, None => {
             let h = p.h;
@@ -1532,18 +1614,24 @@ fn ask_close(exe: &str) -> bool {
     !w.is_empty()
 }
 
+/// What the memory card says before anything was done.
+fn notes() -> ((String, String), (String, String)) {
+    ((tr("Chưa dọn lần nào", "Not cleaned yet").into(), tr("Bấm vào một app để dọn, đóng hoặc giữ riêng app đó", "Click an app to clean, close or protect it").into()),
+     (tr("App bị tắt vẫn còn trên máy", "Apps turned off stay installed").into(), tr("Nó chỉ chạy khi bạn mở. Gạt lại là bật như cũ", "They run only when opened. Flip to undo").into()))
+}
+
 /// What one cleaning brought, in two short lines.
 fn result(o: &ram::Outcome, auto: bool, time: &str) -> (String, String) {
-    if o.apps.is_empty() { return if o.refused { ("Chưa dọn sâu".into(), "Windows chưa được bạn cho phép".into()) } else { ("Không có app nền nào nên dọn".into(), "App còn lại đang chạy, vừa dùng, hoặc thuộc Windows".into()) }; }
+    if o.apps.is_empty() { return if o.refused { (tr("Chưa dọn sâu", "Deep clean skipped").into(), tr("Windows chưa được bạn cho phép", "Windows was not given permission").into()) } else { (tr("Không có app nền nào nên dọn", "No background app worth cleaning").into(), tr("App còn lại đang chạy, vừa dùng, hoặc thuộc Windows", "The rest is busy, just used, or part of Windows").into()) }; }
     // Windows writes trimmed pages out over the next seconds, so the second look is the honest one
     let mb = o.held.unwrap_or(o.freed);
     let pct = |f: f32| (f * 100.0).round();
-    let first = if mb < 20 { "Máy đã gọn, gần như không có gì để dọn".into() }
-        else { format!("{} {} ({}% → {}%)", if auto { "Đã tự giải phóng" } else { "Đã giải phóng" }, ram::size((mb as u64) << 20), pct(o.was), pct(o.is)) };
+    let first = if mb < 20 { tr("Máy đã gọn, gần như không có gì để dọn", "Already tidy, hardly anything to clean").into() }
+        else { format!("{} {} ({}% → {}%)", if auto { tr("Đã tự giải phóng", "Freed by itself:") } else { tr("Đã giải phóng", "Freed") }, ram::size((mb as u64) << 20), pct(o.was), pct(o.is)) };
     // names only: what leaves a program is partly kept compressed, so its figure would not add up to the gain
     let names = o.apps.iter().take(3).map(|(n, _)| n.trim_end_matches(".exe")).collect::<Vec<_>>().join(", ");
     let more = o.apps.len().saturating_sub(3);
-    (first, format!("{time} · {names}{}", if more > 0 { format!(" và {more} app khác") } else { String::new() }))
+    (first, format!("{time} · {names}{}", if more > 0 { say!(" và {more} app khác", " and {more} more") } else { String::new() }))
 }
 
 #[cfg(test)]
@@ -1560,15 +1648,6 @@ mod tests {
     }
 }
 
-fn dark_menus() {
-    unsafe {
-        if let Ok(m) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) {
-            if let Some(f) = GetProcAddress(m, PCSTR(135 as _)) { let f: extern "system" fn(i32) -> i32 = std::mem::transmute(f); f(2); }
-            if let Some(f) = GetProcAddress(m, PCSTR(136 as _)) { let f: extern "system" fn() = std::mem::transmute(f); f(); }
-        }
-    }
-}
-
 fn run() -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -1578,7 +1657,6 @@ fn run() -> Result<()> {
             RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, lpszClassName: n, hCursor: LoadCursorW(None, IDC_ARROW)?, hbrBackground: HBRUSH::default(), ..Default::default() });
         }
         CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
-        dark_menus();
         let mut l = Lumen::new()?;
         let mut log: Vec<String> = vec![];
         let (mut m, mut last, mut moving) = (MSG::default(), Instant::now(), true);

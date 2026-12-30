@@ -1,5 +1,6 @@
 //! The control center: network, look, music, brightness, sound and battery in one card.
 //! Wi-Fi and Bluetooth open into a sheet of their own: the tile grows over the card and its round button travels along.
+use crate::{lang::tr, say};
 use crate::{card::{Card, M, W}, gfx::*, motion::Spring, net::{Device, Net}};
 use std::rc::Rc;
 use windows::{core::*, UI::Composition::*, Win32::Foundation::HWND};
@@ -104,7 +105,7 @@ impl Control {
                 c.text(a, x, y, w, 18.0, 12.5, 600, Align::Left, white(0.95));
                 c.text(b, x, y + 16.0, w, 16.0, 11.0, 400, Align::Left, white(0.55));
             };
-            let word = |s: Option<bool>| match s { Some(true) => "Đang bật", Some(false) => "Đang tắt", None => "Không có" };
+            let word = |s: Option<bool>| match s { Some(true) => tr("Đang bật", "On"), Some(false) => tr("Đang tắt", "Off"), None => tr("Không có", "None") };
 
             tile(X, 16.0, HALF, 108.0, false);
             for (y, a, page, name, gl, on, sub) in [
@@ -116,10 +117,10 @@ impl Control {
             }
             tile(RIGHT, 16.0, HALF, 50.0, self.over == Some(Act::Dark));
             knob(RIGHT + 9.0, 25.0, "\u{E708}", s.dark, false, [0.48, 0.38, 0.95, 1.0]);
-            label(RIGHT + 50.0, 24.0, HALF - 56.0, "Nền tối", word(Some(s.dark)));
+            label(RIGHT + 50.0, 24.0, HALF - 56.0, tr("Nền tối", "Dark mode"), word(Some(s.dark)));
             tile(RIGHT, 74.0, HALF, 50.0, self.over == Some(Act::Night));
             knob(RIGHT + 9.0, 83.0, "\u{E793}", false, false, BLUE);
-            label(RIGHT + 50.0, 82.0, HALF - 56.0, "Ánh sáng đêm", "Mở cài đặt");
+            label(RIGHT + 50.0, 82.0, HALF - 56.0, tr("Ánh sáng đêm", "Night light"), tr("Mở cài đặt", "Open settings"));
 
             tile(X, Y_MEDIA, IN, 78.0, false);
             match (&self.cover, &s.song) {
@@ -133,12 +134,12 @@ impl Control {
                     if self.over == Some(a) { c.fill(x, Y_MEDIA + 22.0, 34.0, 34.0, 17.0, white(0.14)); }
                     c.glyph(gl, x, Y_MEDIA + 22.0, 34.0, 34.0, if a == Act::Play { 18.0 } else { 14.0 }, WHITE);
                 }
-            } else { label(X + 78.0, Y_MEDIA + 22.0, IN - 90.0, "Không có gì đang phát", "Mở nhạc hoặc video để điều khiển ở đây"); }
+            } else { label(X + 78.0, Y_MEDIA + 22.0, IN - 90.0, tr("Không có gì đang phát", "Nothing is playing"), tr("Mở nhạc hoặc video để điều khiển ở đây", "Play music or a video to control it here")); }
 
-            for (y, a, name, gl, v) in [(Y_BRIGHT, Act::Bright, "Độ sáng", "\u{E706}", s.bright), (Y_VOL, Act::Volume, "Âm lượng", match self.vol { None | Some(0) => "\u{E74F}", Some(1..=50) => "\u{E993}", _ => "\u{E995}" }, self.vol)] {
+            for (y, a, name, gl, v) in [(Y_BRIGHT, Act::Bright, tr("Độ sáng", "Brightness"), "\u{E706}", s.bright), (Y_VOL, Act::Volume, tr("Âm lượng", "Volume"), match self.vol { None | Some(0) => "\u{E74F}", Some(1..=50) => "\u{E993}", _ => "\u{E995}" }, self.vol)] {
                 tile(X, y, IN, 62.0, false);
                 c.text(name, X + 14.0, y + 6.0, 150.0, 18.0, 12.0, 600, Align::Left, white(0.9));
-                c.text(&v.map_or("Không chỉnh được".into(), |v| format!("{v}%")), W - X - 134.0, y + 6.0, 120.0, 18.0, 12.0, 500, Align::Right, white(0.6));
+                c.text(&v.map_or(tr("Không chỉnh được", "Not available").into(), |v| format!("{v}%")), W - X - 134.0, y + 6.0, 120.0, 18.0, 12.0, 500, Align::Right, white(0.6));
                 let (x, w) = (X + 14.0, IN - 28.0);
                 c.fill(x, y + 28.0, w, BAR, BAR / 2.0, white(if self.over == Some(a) || self.drag == Some(a) { 0.2 } else { 0.14 }));
                 let f = v.unwrap_or(0) as f32 / 100.0;
@@ -156,10 +157,10 @@ impl Control {
                     c.stroke(X + 13.5, Y_LAST + 16.5, 27.0, 13.0, 4.0, 1.3, white(0.55));
                     c.fill(X + 42.0, Y_LAST + 20.5, 2.0, 5.0, 1.0, white(0.55));
                     c.fill(X + 15.5, Y_LAST + 18.5, 23.0 * p as f32 / 100.0, 9.0, 2.2, k);
-                    let sub = match (on, self.left) { (true, _) => "Đang cắm sạc".to_string(), (_, Some(m)) => format!("Còn {} giờ {:02}", m / 60, m % 60), _ => "Đang dùng pin".into() };
+                    let sub = match (on, self.left) { (true, _) => tr("Đang cắm sạc", "Plugged in").to_string(), (_, Some(m)) => say!("Còn {} giờ {:02}", "{} h {:02} left", m / 60, m % 60), _ => tr("Đang dùng pin", "On battery").into() };
                     label(X + 54.0, Y_LAST + 6.0, HALF - 58.0, &format!("{p}%"), &sub);
                 }
-                None => label(X + 14.0, Y_LAST + 6.0, HALF - 20.0, "Nguồn điện", "Máy không có pin"),
+                None => label(X + 14.0, Y_LAST + 6.0, HALF - 20.0, tr("Nguồn điện", "Power"), tr("Máy không có pin", "No battery")),
             }
             for (n, (a, gl)) in [(Act::Snip, "\u{E722}"), (Act::Lock, "\u{E72E}"), (Act::Settings, "\u{E713}"), (Act::Windows, "\u{E712}")].into_iter().enumerate() {
                 let x = RIGHT + n as f32 * 38.0;
@@ -193,23 +194,23 @@ pub struct Line { pub glyph: &'static str, pub name: String, pub sub: String, pu
 pub fn lines(page: Page, s: &State, joining: Option<&str>) -> (Vec<Line>, String) {
     match page {
         Page::Wifi => match (&s.wifi, &s.nets) {
-            (None, _) => (vec![], "Máy này không có Wi-Fi".into()),
-            (Some(false), _) => (vec![], "Wi-Fi đang tắt".into()),
-            _ if s.refused => (vec![], "Windows chỉ cho xem mạng khi bật quyền Vị trí".into()),
-            (_, None) => (vec![], "Đang tìm mạng…".into()),
+            (None, _) => (vec![], tr("Máy này không có Wi-Fi", "This PC has no Wi-Fi").into()),
+            (Some(false), _) => (vec![], tr("Wi-Fi đang tắt", "Wi-Fi is off").into()),
+            _ if s.refused => (vec![], tr("Windows chỉ cho xem mạng khi bật quyền Vị trí", "Windows shows networks only with Location on").into()),
+            (_, None) => (vec![], tr("Đang tìm mạng…", "Looking for networks…").into()),
             (_, Some(v)) => (v.iter().map(|n| Line {
                 glyph: ["\u{E872}", "\u{E873}", "\u{E874}", "\u{E701}"][(n.bars.clamp(1, 4) - 1) as usize], name: n.name.clone(), on: n.on, locked: n.locked,
-                sub: if n.on { "Đã kết nối" } else if joining == Some(&n.name) { "Đang kết nối…" } else if !n.profile.is_empty() { "Đã lưu, bấm để kết nối" } else if n.locked { "Cần mật khẩu" } else { "Mạng mở, không mật khẩu" }.into(),
-            }).collect(), if v.is_empty() { "Không thấy mạng nào".into() } else { String::new() }),
+                sub: if n.on { tr("Đã kết nối", "Connected") } else if joining == Some(&n.name) { tr("Đang kết nối…", "Connecting…") } else if !n.profile.is_empty() { tr("Đã lưu, bấm để kết nối", "Saved, click to connect") } else if n.locked { tr("Cần mật khẩu", "Needs a password") } else { tr("Mạng mở, không mật khẩu", "Open network") }.into(),
+            }).collect(), if v.is_empty() { tr("Không thấy mạng nào", "No networks found").into() } else { String::new() }),
         },
         Page::Bt => match (&s.bt, &s.devs) {
-            (None, _) => (vec![], "Máy này không có Bluetooth".into()),
-            (Some(false), _) => (vec![], "Bluetooth đang tắt".into()),
-            (_, None) => (vec![], "Đang tìm thiết bị…".into()),
+            (None, _) => (vec![], tr("Máy này không có Bluetooth", "This PC has no Bluetooth").into()),
+            (Some(false), _) => (vec![], tr("Bluetooth đang tắt", "Bluetooth is off").into()),
+            (_, None) => (vec![], tr("Đang tìm thiết bị…", "Looking for devices…").into()),
             (_, Some(v)) => (v.iter().map(|d| Line {
                 glyph: match d.kind { 1 => "\u{E7F6}", 2 => "\u{E8EA}", 3 => "\u{E962}", 4 => "\u{E7F8}", _ => "\u{E702}" }, name: d.name.clone(), on: d.on, locked: false,
-                sub: if d.on { "Đã kết nối" } else { "Đã ghép đôi" }.into(),
-            }).collect(), if v.is_empty() { "Chưa ghép đôi thiết bị nào".into() } else { String::new() }),
+                sub: if d.on { tr("Đã kết nối", "Connected") } else { tr("Đã ghép đôi", "Paired") }.into(),
+            }).collect(), if v.is_empty() { tr("Chưa ghép đôi thiết bị nào", "No paired devices").into() } else { String::new() }),
         },
     }
 }
@@ -243,7 +244,7 @@ impl Sheet {
         let (knob, head, light) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, g.sprite(W - 16.0, LINE - 2.0, |c| c.fill(0.0, 0.0, W - 16.0, LINE - 2.0, 11.0, white(0.09)))?);
         let foot = g.sprite(IN, 36.0, |c| {
             c.fill(0.0, 0.0, IN, 36.0, 12.0, white(0.11));
-            c.text(if page == Page::Wifi { "Cài đặt Wi-Fi" } else { "Thêm thiết bị, cài đặt Bluetooth" }, 0.0, 0.0, IN, 35.0, 12.5, 600, Align::Center, white(0.95));
+            c.text(if page == Page::Wifi { tr("Cài đặt Wi-Fi", "Wi-Fi settings") } else { tr("Thêm thiết bị, cài đặt Bluetooth", "Add a device, Bluetooth settings") }, 0.0, 0.0, IN, 35.0, 12.5, 600, Align::Center, white(0.95));
         })?;
         foot.SetOffset(v3(X, FOOT))?;
         list.SetSize(v2(W, VIEW))?;

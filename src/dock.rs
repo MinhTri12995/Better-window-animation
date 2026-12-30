@@ -1,4 +1,5 @@
 //! The dock: icons, magnification, running dots, bounce, name label. Positions are in dips.
+use crate::lang::tr;
 use crate::{config::{Config, Pin}, gfx::*, motion::Spring, sys::{self, App}};
 use std::rc::Rc;
 use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::*};
@@ -84,7 +85,7 @@ impl Dock {
         }
         let n = d.items.len();
         d.add(g, Kind::Sep, sys_app("", "", "lumen:sep"), true, n)?;
-        d.add(g, Kind::Trash, sys_app("Thùng rác", "shell:RecycleBinFolder", "lumen:trash"), true, n + 1)?;
+        d.add(g, Kind::Trash, sys_app(tr("Thùng rác", "Recycle Bin"), "shell:RecycleBinFolder", "lumen:trash"), true, n + 1)?;
         Ok(d)
     }
 

@@ -246,8 +246,8 @@ pub fn all_apps() -> Vec<App> {
 /// Lower case without Vietnamese marks, so "cai dat" finds "Cài đặt".
 pub fn fold(s: &str) -> String {
     const T: [(&str, char); 7] = [
-        ("àáảãạăằắẳẵặâầấẩẫậ", 'a'), ("èéẻẽẹêềếểễệ", 'e'), ("ìíỉĩị", 'i'), ("òóỏõọôồốổỗộơờớởỡợ", 'o'),
-        ("ùúủũụưừứửữự", 'u'), ("ỳýỷỹỵ", 'y'), ("đ", 'd'),
+        ("àáảãạăằắẳẵặâầấẩẫậ", 'a'), ("èéẻẽẹêềếểễệ", 'e'), ("ìíỉĩị", 'i'), ("òóỏõọôồốổỗộơờớởỡợ", 'o'), // vi
+        ("ùúủũụưừứửữự", 'u'), ("ỳýỷỹỵ", 'y'), ("đ", 'd'), // vi
     ];
     s.to_lowercase().chars().map(|c| T.iter().find(|(set, _)| set.contains(c)).map_or(c, |t| t.1)).collect()
 }
@@ -448,7 +448,7 @@ pub fn time() -> String { let t = unsafe { GetLocalTime() }; format!("{:02}:{:02
 pub fn today() -> (i64, i64, i64) { let t = unsafe { GetLocalTime() }; (t.wDay as i64, t.wMonth as i64, t.wYear as i64) }
 pub fn clock() -> String {
     let t = unsafe { GetLocalTime() };
-    let d = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"][t.wDayOfWeek as usize % 7];
+    let d = crate::alarm::short(t.wDayOfWeek as usize + 6);
     format!("{d} {:02}/{:02}   {:02}:{:02}", t.wDay, t.wMonth, t.wHour, t.wMinute)
 }
 
