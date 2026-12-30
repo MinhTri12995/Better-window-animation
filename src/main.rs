@@ -1,0 +1,988 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+//! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
+mod bar; mod config; mod dock; mod genie; mod gfx; mod install; mod pad; mod panel; mod ram; mod startup; mod sys;
+
+use bar::{Bar, Hit};
+use config::Config;
+use dock::{Dock, Kind};
+use gfx::{Gfx, Image};
+use pad::Pad;
+use panel::{Act, Panel, View};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet, VecDeque}, rc::Rc, sync::mpsc::*, time::{Duration, Instant}};
+use sys::{pw, wide, App};
+use windows::{
+    core::*,
+    Win32::{
+        Foundation::*, Graphics::{Dwm::DwmFlush, Gdi::HBRUSH}, Media::Audio::Endpoints::IAudioEndpointVolume,
+        System::{Com::*, LibraryLoader::*, Power::SetSuspendState, Threading::*, WinRT::*},
+        UI::{Accessibility::*, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+};
+
+pub enum Ev { Msg(HWND, u32, usize, isize), Win(u32, HWND) }
+
+thread_local! {
+    static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
+    static CREATED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Window procedures only note what happened; the main loop acts on it, so nothing is ever re-entered.
+fn push(e: Ev) {
+    let first = QUEUE.with(|q| { let mut q = q.borrow_mut(); q.push_back(e); q.len() == 1 });
+    if first { unsafe { let _ = PostThreadMessageW(GetCurrentThreadId(), WM_NULL, WPARAM(0), LPARAM(0)); } }
+}
+
+unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_MOUSEACTIVATE if WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32).contains(WS_EX_NOACTIVATE) => return LRESULT(MA_NOACTIVATE as isize),
+        WM_CLOSE => { push(Ev::Msg(h, m, w.0, l.0)); return LRESULT(0); }
+        // test runs name a window of their own to minimize or restore, so no real click is ever needed
+        TEST_TOGGLE if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
+        WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_TIMER
+        | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION => push(Ev::Msg(h, m, w.0, l.0)),
+        _ if m == CREATED.get() && m != 0 => push(Ev::Msg(h, m, 0, 0)),
+        _ => {}
+    }
+    DefWindowProcW(h, m, w, l)
+}
+
+unsafe extern "system" fn winevent(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+    if obj != 0 || child != 0 || h.is_invalid() { return; }
+    // titles change all the time, only the one in front is shown
+    if ev == EVENT_OBJECT_NAMECHANGE && GetForegroundWindow() != h { return; }
+    if ev >= EVENT_OBJECT_CREATE && GetAncestor(h, GA_ROOT) != h && ev != EVENT_OBJECT_DESTROY { return; }
+    push(Ev::Win(ev, h));
+}
+
+fn window(name: PCWSTR, ex: WINDOW_EX_STYLE, x: i32, y: i32, w: i32, h: i32) -> Result<HWND> {
+    unsafe {
+        let hi: HINSTANCE = GetModuleHandleW(None)?.into();
+        CreateWindowExW(ex, w!("LumenWin"), name, WS_POPUP, x, y, w, h, None, None, Some(hi), None)
+    }
+}
+const TEST_TOGGLE: u32 = WM_APP + 9;
+const TOOL: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOREDIRECTIONBITMAP.0);
+const VIEW: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0 | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0);
+const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
+
+/// Launchpad is open and waits for its icons.
+static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Slow(u8) }
+enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
+
+/// Results arrive over a channel plus a nudge to the main thread.
+#[derive(Clone)]
+struct Out { tx: Sender<Res>, tid: u32 }
+impl Out { fn send(&self, r: Res) { let _ = self.tx.send(r); unsafe { let _ = PostThreadMessageW(self.tid, WM_NULL, WPARAM(0), LPARAM(0)); } } }
+
+fn worker(rx: Receiver<Req>, out: Out, slow: bool) {
+    unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+    for r in rx {
+        // reading some two hundred icons is hard work the first time; spread it out, so nobody notices
+        let t = Instant::now();
+        let pace = slow && matches!(r, Req::Icon(..)) && !HURRY.load(std::sync::atomic::Ordering::Relaxed);
+        out.send(match r { Req::Icon(l, px) => { let i = sys::icon(&l, px); Res::Icon(l, i) } Req::Apps => Res::Apps(sys::all_apps()),
+            Req::App(h, pid) => Res::App(h, pid, sys::app_of(HWND(h as _))),
+            Req::Slow => Res::Slow(sys::network()) });
+        if pace { std::thread::sleep((t.elapsed() * 5).min(Duration::from_millis(600))); }
+    }
+}
+
+struct Lumen {
+    cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
+    dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
+    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, genie: Option<genie::Genie>,
+    apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
+    imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
+    dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
+    native_off: Option<Instant>, urgent: Sender<Req>, cached: bool, left: usize, seen: Instant, soon: bool, cleaning: bool, last_clean: Option<Instant>, note: (String, String), waits: u64, usage: startup::Usage, starts: Vec<startup::Entry>, lean_note: (String, String), hist: Vec<f32>, area: (i32, i32, i32, i32), press: Option<(usize, f32)>, tracked: HashSet<isize>, quit: Option<bool>, pad_px: i32,
+}
+
+fn xy(l: isize) -> (f32, f32) { ((l & 0xffff) as u16 as i16 as f32, ((l >> 16) & 0xffff) as u16 as i16 as f32) }
+
+impl Lumen {
+    fn new() -> Result<Lumen> {
+        unsafe {
+            let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let s = GetDpiForSystem() as f32 / 96.0;
+            let g = Gfx::new(s)?;
+            let mut cfg = Config::load();
+            if cfg.pins.is_none() { cfg.pins = Some(sys::default_pins()); cfg.save(); }
+            let main = CreateWindowExW(WS_EX_TOOLWINDOW, w!("LumenMain"), w!("Lumen"), WS_POPUP, 0, 0, 0, 0, None, None, None, None)?;
+            let vh = (dock::view_height(cfg.icon, cfg.zoom) * s).ceil() as i32;
+            let dock_view = window(w!("Lumen dock"), VIEW, 0, sh - vh, sw, vh)?;
+            let dock_in = window(w!("Lumen dock input"), TOUCH, 0, sh - 2, 10, 2)?;
+            let bar_h = window(w!("Lumen bar"), TOUCH, 0, 0, sw, (bar::H * s).round() as i32)?;
+            let genie_h = window(w!("Lumen genie"), VIEW, 0, 0, sw, sh)?;
+            for h in [dock_view, genie_h] { SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA)?; }
+            let w = sw as f32 / s;
+            let dock = Dock::new(&g, dock_view, w, &cfg)?;
+            let bar = Bar::new(&g, bar_h, w)?;
+            let (tx, res) = channel();
+            let out = Out { tx, tid: GetCurrentThreadId() };
+            // one worker for the dock, one for the long list of Launchpad icons
+            let ((urgent, rx1), (req, rx2)) = (channel(), channel());
+            for (rx, slow) in [(rx1, false), (rx2, true)] {
+                let o = out.clone();
+                std::thread::spawn(move || { if slow { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); } worker(rx, o, slow) });
+            }
+            let mut l = Lumen {
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, genie: None,
+                apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
+                imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
+                dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
+                cleaning: false, last_clean: None, note: ("Chưa dọn lần nào".into(), "Bấm vào một app để dọn, đóng hoặc giữ riêng app đó".into()), waits: 1, usage: startup::Usage::load(), starts: vec![], lean_note: ("App bị tắt vẫn còn trên máy".into(), "Nó chỉ chạy khi bạn mở. Gạt lại là bật như cũ".into()), hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
+                pad_px: pad::icon_px(s),
+            };
+            sys::hide_taskbar();
+            l.dock_edges(true);
+            l.front_changed();
+            l.refresh();
+            l.numbers();
+            l.layer();
+            let _ = l.req.send(Req::Apps);
+            SetTimer(Some(main), 1, 1000, None);
+            for (a, b) in [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND), (EVENT_SYSTEM_CAPTURESTART, EVENT_SYSTEM_CAPTURESTART),
+                (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE), (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)] {
+                SetWinEventHook(a, b, None, Some(winevent), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            }
+            Ok(l)
+        }
+    }
+
+    fn dock_edges(&self, new: bool) {
+        let px = |d: f32| (d * self.g.s).round() as i32;
+        sys::appbar(self.bar_h, new, ABE_TOP, px(bar::H), self.sw, self.sh);
+        sys::appbar(self.dock_in, new, ABE_BOTTOM, if self.cfg.autohide { 0 } else { px(dock::reserve(self.cfg.icon)) }, self.sw, self.sh);
+    }
+
+    fn layer(&self) {
+        unsafe {
+            for h in [self.dock_view, self.dock_in, self.bar_h] {
+                let _ = ShowWindow(h, if self.full { SW_HIDE } else { SW_SHOWNA });
+                if !self.full { let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+            }
+        }
+    }
+
+    // ---- state of the desktop ----
+
+    fn remember(&mut self, h: HWND) {
+        if unsafe { !IsIconic(h).as_bool() && IsWindowVisible(h).as_bool() } {
+            let r = sys::frame_rect(h);
+            if r.right > r.left && r.left > -30000 { self.rects.insert(h.0 as isize, r); }
+        }
+    }
+
+    fn front_changed(&mut self) {
+        let h = unsafe { GetForegroundWindow() };
+        self.check_full(h);
+        if h.is_invalid() || sys::pid_of(h) == unsafe { GetCurrentProcessId() } { return; }
+        self.front = h;
+        if sys::is_app_window(h) {
+            self.remember(h);
+            if let Some(p) = sys::proc_path(sys::pid_of(h)) { if self.usage.saw(&p) { self.usage.save(); } self.used.insert(sys::file_name(&p), Instant::now()); }
+            self.front_name();
+        } else if matches!(sys::class_of(h).as_str(), "Progman" | "WorkerW") {
+            (self.bar.info.app, self.bar.info.title) = ("Màn hình nền".into(), String::new());
+        }
+        self.bar.draw(&self.g);
+        self.dirty.get_or_insert_with(Instant::now);
+    }
+
+    fn front_name(&mut self) {
+        let h = self.front;
+        self.bar.info.app = self.app(h).map(|a| a.name).unwrap_or_default();
+        self.bar.info.title = sys::title_of(h);
+        if self.bar.info.title == self.bar.info.app { self.bar.info.title.clear(); }
+        self.bar.draw(&self.g);
+    }
+
+    /// The app of a window if known; otherwise a worker finds out and the dock follows.
+    fn app(&mut self, h: HWND) -> Option<App> {
+        match self.apps.get(h) {
+            Some(a) => a,
+            None => { let _ = self.urgent.send(Req::App(h.0 as isize, sys::pid_of(h))); None }
+        }
+    }
+
+    fn check_full(&mut self, h: HWND) {
+        let f = sys::is_fullscreen(h, self.sw, self.sh);
+        if f != self.full { self.full = f; self.layer(); }
+    }
+
+    fn refresh(&mut self) {
+        self.dirty = None;
+        let w = sys::app_windows();
+        self.apps.prune(&w);
+        self.rects.retain(|k, _| w.iter().any(|h| h.0 as isize == *k));
+        let open: Vec<(HWND, App)> = w.iter().filter_map(|&h| Some((h, self.app(h)?))).collect();
+        let _ = self.dock.sync(&self.g, &open, self.front);
+        self.want_dock_icons();
+    }
+
+    fn want_dock_icons(&mut self) {
+        let px = self.dock.icon_px(&self.g).max(self.pad_px);
+        for l in self.dock.missing_icons() {
+            if let Some(im) = self.imgs.get(&l).cloned() { self.dock.set_icon(&self.g, &l, Some(&im)); }
+            else if self.asked.insert(format!("dock {l}")) { let _ = self.urgent.send(Req::Icon(l, px)); }
+        }
+    }
+
+    fn numbers(&mut self) {
+        let m = sys::memory();
+        let i = &mut self.bar.info;
+        i.ram = (m.0 * 100.0).round() as u8;
+        i.ram_gb = format!("{:.1} GB", m.1);
+        self.hist.push(m.0);
+        if self.hist.len() > 90 { self.hist.remove(0); }
+        i.cpu = (self.cpu.read() * 100.0).round() as u8;
+        i.bat = sys::battery();
+        i.clock = sys::clock();
+        i.cleaning = self.cleaning;
+        if self.tick % 10 == 0 { let _ = self.urgent.send(Req::Slow); }
+        self.read_volume();
+        self.bar.draw(&self.g);
+    }
+
+    fn read_volume(&mut self) {
+        self.bar.info.vol = self.vol.as_ref().and_then(|v| unsafe {
+            if v.GetMute().ok()?.as_bool() { return Some(0); }
+            Some((v.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as u8)
+        });
+    }
+
+    fn second(&mut self) {
+        if self.genie.is_some() { return; }
+        self.tick += 1;
+        // should Windows ever swallow a "mouse left", the dock must not stay open
+        let mut c = POINT::default();
+        if !cfg!(debug_assertions) && self.dock.cursor.is_some() && self.press.is_none() && unsafe { GetCursorPos(&mut c).is_ok() } {
+            let a = self.area;
+            if c.x < a.0 || c.x >= a.0 + a.2 || c.y < a.1 { self.dock.cursor = None; self.dock.wake(); }
+        }
+        if self.genie.is_none() { self.native_resume(false); }
+        if self.tick % 2 == 0 || self.cleaning { self.numbers(); }
+        let fg = unsafe { GetForegroundWindow() };
+        self.check_full(fg);
+        if self.tick % 4 == 0 { for h in sys::app_windows() { self.remember(h); } }
+        if let Some(p) = &mut self.panel {
+            if self.tick % 3 == 0 && !p.closing { self.ask_top(); }
+            self.draw_panel();
+        }
+        // the Windows taskbar comes back on its own now and then
+        match self.peek {
+            Some(t) => {
+                let c = sys::class_of(fg);
+                let there = ["Shell_TrayWnd", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow", "NotifyIconOverflowWindow", "#32768"].contains(&c.as_str());
+                if there { self.peek = Some(Instant::now()); }
+                else if t.elapsed() > Duration::from_millis(2500) { self.peek = None; sys::hide_taskbar(); self.layer(); }
+            }
+            None => if sys::taskbar_visible() { sys::hide_taskbar(); }
+        }
+        if self.cfg.ram_auto && self.tick % 5 == 0 && !self.cleaning && self.tick > 1200 {
+            let due = self.last_clean.is_none_or(|t| t.elapsed().as_secs() >= self.cfg.ram_cooldown_s * self.waits);
+            if due && sys::memory().0 * 100.0 >= self.cfg.ram_threshold as f32 { self.clean(true, false, None); }
+        }
+        // two minutes after the start, then once an hour
+        if self.tick % 3600 == 120 { self.ask_starts(self.cfg.lean); }
+    }
+
+    /// `deep` adds the part that needs an administrator: a short-lived second copy, and Windows asks first.
+    fn clean(&mut self, auto: bool, deep: bool, only: Option<String>) {
+        if self.cleaning { return; }
+        self.cleaning = true;
+        self.last_clean = Some(Instant::now());
+        let front = sys::proc_path(sys::pid_of(self.front)).map(|p| sys::file_name(&p)).unwrap_or_default();
+        let j = ram::Job { front, used: self.used.clone(), keep: self.cfg.ram_keep.clone(), auto, deep, only };
+        let out = self.out.clone();
+        std::thread::spawn(move || {
+            let (was, _, _, start) = sys::memory();
+            let refused = j.deep && !sys::run_as_admin("--deep-clean");
+            let gain = || (sys::memory().3 as i64 - start as i64).max(0);
+            let mut r = ram::clean(&j);
+            (r.was, r.refused) = (was, refused);
+            if j.deep { r.freed = gain(); if !refused { r.apps.push(("cache Windows".into(), 0)); } }
+            out.send(Res::Cleaned(r.clone(), auto));
+            // look again once the programs had time to take back what they need
+            std::thread::sleep(Duration::from_secs(20));
+            (r.held, r.is) = (Some(gain()), sys::memory().0);
+            out.send(Res::Cleaned(r, auto));
+        });
+        self.numbers();
+        self.draw_panel();
+    }
+
+    /// Reads the apps that start with Windows; `lean` also turns off those nobody opens.
+    fn ask_starts(&mut self, lean: bool) {
+        self.usage.new_day();
+        // without the Start menu list store apps would be missing
+        if self.list.is_empty() { return; }
+        let (out, apps, mut u) = (self.out.clone(), self.list.clone(), self.usage.clone());
+        std::thread::spawn(move || {
+            unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+            let mut l = startup::list(&apps, &u);
+            let off = if lean { startup::lean(&mut l, &mut u) } else { vec![] };
+            out.send(Res::Starts(l, u, off));
+        });
+    }
+
+    fn row_menu(&mut self, n: usize) {
+        let Some((h, u)) = self.panel.as_ref().and_then(|p| Some((p.h, p.top.get(n)?.clone()))) else { return };
+        let keep = self.cfg.ram_keep.contains(&u.exe);
+        let mut m = vec![(1, "Dọn riêng app này".to_string(), false), (2, "Không bao giờ dọn app này".into(), keep)];
+        if ram::may_end(&u.exe, &u.path) {
+            m.push((0, String::new(), false));
+            if !u.hidden { m.push((3, "Đóng app".into(), false)); }
+            m.push((4, "Tắt hẳn…".into(), false));
+        }
+        match self.popup(h, &m) {
+            1 => self.clean(false, false, Some(u.exe)),
+            2 => {
+                if keep { self.cfg.ram_keep.retain(|k| *k != u.exe); } else { self.cfg.ram_keep.push(u.exe); }
+                self.cfg.save();
+                self.draw_panel();
+            }
+            3 => self.panel_act(Act::Close(n)),
+            4 => self.end_app(u),
+            _ => {}
+        }
+    }
+
+    fn end_app(&mut self, u: ram::Use) {
+        let Some(h) = self.panel.as_ref().map(|p| p.h) else { return };
+        let t = wide(&format!("Tắt hẳn {}?\n\nNhững gì chưa lưu trong app này sẽ mất.", u.title));
+        if unsafe { MessageBoxW(Some(h), pw(&t), w!("Lumen"), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST) } != IDOK { return; }
+        let n = ram::end(&u.exe);
+        self.note = if n > 0 { (format!("Đã tắt hẳn {}", u.title), format!("Trả lại khoảng {}", ram::size(u.bytes))) } else { (format!("Windows không cho tắt {}", u.title), "App này chạy với quyền quản trị".into()) };
+        self.ask_top();
+        self.draw_panel();
+    }
+
+    fn ask_top(&self) { let out = self.out.clone(); std::thread::spawn(move || out.send(Res::Top(ram::top(5)))); }
+
+    fn results(&mut self) {
+        while let Ok(r) = self.res.try_recv() {
+            match r {
+                Res::Icon(l, im) => {
+                    let im = im.map(Rc::new);
+                    self.dock.set_icon(&self.g, &l, im.as_ref());
+                    if let Some(im) = im {
+                        if let Some(p) = &mut self.pad { p.set_icon(&self.g, &l, &im); }
+                        self.imgs.insert(l, im);
+                    }
+                    // the first run is done collecting: keep the icons for next time
+                    if self.left > 0 { self.left -= 1; if self.left == 0 { sys::save_icons(self.pad_px, &self.list, &self.imgs); } }
+                }
+                Res::Apps(a) => if self.pad.is_none() {
+                    self.list = a;
+                    if self.imgs.is_empty() || !self.cached { self.cached = true; for (l, im) in sys::load_icons(self.pad_px) { self.imgs.entry(l).or_insert_with(|| Rc::new(im)); } }
+                    for l in self.list.iter().map(|a| a.launch.clone()) {
+                        if !self.imgs.contains_key(&l) && self.asked.insert(l.clone()) { self.left += 1; let _ = self.req.send(Req::Icon(l, self.pad_px)); }
+                    }
+                }
+                Res::App(h, pid, a) => { self.apps.learn(h, pid, a); self.dirty.get_or_insert_with(Instant::now); if self.front.0 as isize == h { self.front_name(); } }
+                Res::Slow(n) => { self.bar.info.net = n; self.vol = sys::endpoint(); self.bar.draw(&self.g); }
+                Res::Top(t) => if let Some(p) = &mut self.panel { p.top = t; self.want_top_icons(); self.draw_panel(); }
+                Res::Starts(l, u, off) => {
+                    self.starts = l;
+                    // the main thread may have noted newer uses meanwhile
+                    self.usage.merge(u);
+                    self.usage.save();
+                    if !off.is_empty() { self.lean_note = (format!("Đã tự tắt: {}", off.join(", ")), "Lâu rồi bạn không mở. Gạt lại nếu vẫn cần".into()); }
+                    self.want_top_icons();
+                    self.draw_panel();
+                }
+                Res::Cleaned(o, auto) => {
+                    self.cleaning = false;
+                    if let (true, Some(h)) = (auto, o.held) { self.waits = ram::next_wait(self.waits, h); }
+                    self.note = result(&o, auto, &sys::time());
+                    self.numbers();
+                    self.ask_top();
+                    self.draw_panel();
+                }
+            }
+        }
+    }
+
+    // ---- Launchpad and memory card ----
+
+    fn draw_panel(&mut self) {
+        if let Some(p) = &mut self.panel {
+            p.draw(&self.g, &View { split: ram::split(), hist: &self.hist, auto: self.cfg.ram_auto, limit: self.cfg.ram_threshold, cleaning: self.cleaning, note: (&self.note.0, &self.note.1), starts: &self.starts, lean: self.cfg.lean, lean_note: (&self.lean_note.0, &self.lean_note.1), keep: &self.cfg.ram_keep, imgs: &self.imgs });
+        }
+    }
+
+    fn want_top_icons(&mut self) {
+        let l: Vec<String> = self.panel.iter().flat_map(|p| p.top.iter().map(|u| u.path.clone())).chain(self.starts.iter().map(|e| e.icon.clone())).collect();
+        for l in l { if !self.imgs.contains_key(&l) && self.asked.insert(format!("top {l}")) { let _ = self.urgent.send(Req::Icon(l, self.pad_px)); } }
+    }
+
+    fn panel_act(&mut self, a: Act) {
+        match a {
+            Act::Clean => self.clean(false, false, None),
+            Act::Deep => self.clean(false, true, None),
+            Act::Auto => self.setting(23),
+            Act::Less | Act::More => {
+                let n = self.cfg.ram_threshold as i32 + if a == Act::More { 5 } else { -5 };
+                self.cfg.ram_threshold = n.clamp(50, 95) as u32;
+                self.cfg.save();
+                self.draw_panel();
+            }
+            Act::Close(n) => {
+                let Some(u) = self.panel.as_ref().and_then(|p| p.top.get(n)).cloned() else { return };
+                let w: Vec<HWND> = sys::app_windows().into_iter().filter(|&h| sys::proc_path(sys::pid_of(h)).is_some_and(|p| sys::file_name(&p) == u.exe)).collect();
+                if w.is_empty() {
+                    if ram::may_end(&u.exe, &u.path) { return self.end_app(u); }
+                    self.note = (format!("{} thuộc về Windows", u.title), "Tắt nó có thể làm máy lỗi nên Lumen để yên".into());
+                } else {
+                    // asks politely: the app may still offer to save
+                    for &h in &w { unsafe { let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } }
+                    self.note = (format!("Đã yêu cầu đóng {}", u.title), String::new());
+                }
+                self.draw_panel();
+            }
+            Act::Row(n) => self.row_menu(n),
+            Act::Page(b) => { if let Some(p) = &mut self.panel { p.starts = b; p.scroll = 0; } if b { self.ask_starts(false); } self.draw_panel(); }
+            Act::Lean => {
+                self.cfg.lean ^= true;
+                self.cfg.save();
+                if self.cfg.lean { self.ask_starts(true); }
+                self.draw_panel();
+            }
+            Act::Switch(n) => {
+                let n = n + self.panel.as_ref().map_or(0, |p| p.scroll);
+                let Some(e) = self.starts.get_mut(n) else { return };
+                let on = !e.on;
+                self.lean_note = if e.set(on) { self.usage.wanted(e, on); (format!("{} {}", if on { "Đã bật lại" } else { "Đã tắt" }, e.name), if on { "App sẽ tự mở cùng Windows" } else { "Từ lần mở máy sau, app chỉ chạy khi bạn mở" }.into()) }
+                    else { (format!("Windows không cho đổi {}", e.name), String::new()) };
+                self.draw_panel();
+            }
+        }
+    }
+
+    fn toggle_panel(&mut self) {
+        if let Some(p) = &mut self.panel { p.closing = true; return; }
+        let s = self.g.s;
+        let (w, h) = Panel::size();
+        let x = (self.bar.left_of(Hit::Ram) - 120.0).min(self.sw as f32 / s - w);
+        let Ok(hw) = window(w!("Lumen RAM"), TOOL, (x * s) as i32, ((bar::H - 6.0) * s) as i32, (w * s) as i32, (h * s) as i32) else { return };
+        if let Ok(p) = Panel::new(&self.g, hw) {
+            self.panel = Some(p);
+            self.draw_panel();
+            self.ask_top();
+            unsafe {
+                // test runs must not take the keyboard from the user
+                if cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some() { let _ = ShowWindow(hw, SW_SHOWNA); }
+                else { let _ = ShowWindow(hw, SW_SHOW); let _ = SetForegroundWindow(hw); }
+            }
+        }
+    }
+
+    fn toggle_pad(&mut self) {
+        if let Some(p) = &mut self.pad { p.closing = true; return; }
+        let s = self.g.s;
+        let Ok(h) = window(w!("Launchpad"), TOOL, 0, 0, self.sw, self.sh) else { return };
+        match Pad::new(&self.g, h, self.sw as f32 / s, self.sh as f32 / s, &self.list, &self.imgs) {
+            Ok(p) => {
+                self.pad = Some(p);
+                HURRY.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.before_pad = self.front;
+                unsafe { let _ = ShowWindow(h, SW_SHOW); let _ = SetForegroundWindow(h); }
+            }
+            Err(_) => unsafe { let _ = DestroyWindow(h); }
+        }
+    }
+
+    fn close_pad(&mut self, back: bool) {
+        if let Some(p) = &mut self.pad { if !p.closing { p.closing = true; if back { unsafe { let _ = SetForegroundWindow(self.before_pad); } } } }
+    }
+
+    fn start(&mut self, a: App) {
+        self.close_pad(false);
+        let i = self.dock.items.iter().position(|i| i.app.launch == a.launch || i.app.key == a.key);
+        if let Some(i) = i { self.dock.bounce(i); }
+        sys::open(&a.launch, "");
+    }
+
+    // ---- the dock ----
+
+    fn icon_rect(&self, h: HWND) -> Option<RECT> {
+        let (x, y, w) = self.dock.target(h)?;
+        let s = self.g.s;
+        let top = self.sh as f32 - dock::view_height(self.cfg.icon, self.cfg.zoom) * s + y * s;
+        Some(RECT { left: (x * s) as i32, top: top as i32, right: ((x + w) * s) as i32, bottom: (top + w * s) as i32 })
+    }
+
+    /// Windows' own minimize movement is off only for the moment the genie plays, so the two never overlap
+    /// and maximizing keeps its usual movement.
+    fn native_pause(&mut self) {
+        if self.cfg.genie && !self.full && (self.native_off.is_some() || sys::native_animation()) { sys::set_native_animation(false); self.native_off = Some(Instant::now()); }
+    }
+    fn native_resume(&mut self, now: bool) {
+        if self.native_off.is_some_and(|t| now || t.elapsed() > Duration::from_millis(900)) { self.native_off = None; sys::set_native_animation(true); }
+    }
+
+    fn pour(&mut self, h: HWND, back: bool) -> bool {
+        if !self.cfg.genie || self.full { return false; }
+        if back { self.native_pause(); }
+        // still on: Windows already animates this one (Win+D, keyboard)
+        if sys::native_animation() { return false; }
+        if self.genie.as_ref().is_some_and(|g| g.source() == h) { return true; }
+        let (Some(win), Some(to)) = (self.rects.get(&(h.0 as isize)).copied(), self.icon_rect(h)) else { return false };
+        self.genie = None;
+        self.genie = genie::Genie::start(self.genie_h, h, win, to, back);
+        self.genie.is_some()
+    }
+
+    fn click(&mut self, i: usize) {
+        match self.dock.items[i].kind {
+            Kind::Pad => self.toggle_pad(),
+            Kind::Trash => sys::open("shell:RecycleBinFolder", ""),
+            Kind::Sep => {}
+            Kind::App => {
+                let w = self.dock.items[i].wins.clone();
+                if w.is_empty() { self.dock.launch(i); return; }
+                unsafe {
+                    if w.contains(&self.front) && !IsIconic(self.front).as_bool() {
+                        if w.len() == 1 { self.remember(w[0]); self.native_pause(); let _ = ShowWindowAsync(w[0], SW_MINIMIZE); }
+                        else { sys::activate(*w.last().unwrap()); }
+                    } else if let Some(&h) = w.iter().find(|h| !IsIconic(**h).as_bool()) { sys::activate(h); }
+                    else if !self.pour(w[0], true) { sys::activate(w[0]); }
+                }
+            }
+        }
+    }
+
+    fn dock_menu(&mut self, i: Option<usize>) {
+        let app = i.filter(|&i| self.dock.items[i].kind == Kind::App);
+        let mut m: Vec<(usize, String, bool)> = vec![];
+        if let Some(i) = app {
+            let it = &self.dock.items[i];
+            for (n, &h) in it.wins.iter().enumerate().take(12) { m.push((100 + n, sys::title_of(h).replace('&', "&&").chars().take(60).collect(), h == self.front)); }
+            if !it.wins.is_empty() { m.push((0, String::new(), false)); }
+            m.push((1, "Mở cửa sổ mới".into(), false));
+            m.push((2, "Giữ trên dock".into(), it.pinned));
+            if !it.wins.is_empty() { m.push((3, if it.wins.len() > 1 { "Đóng tất cả cửa sổ".into() } else { "Đóng cửa sổ".into() }, false)); }
+        } else if i.is_some_and(|i| self.dock.items[i].kind == Kind::Trash) {
+            m.push((1, "Mở thùng rác".into(), false));
+            m.push((4, "Dọn sạch thùng rác…".into(), false));
+        } else {
+            m = self.settings_menu();
+        }
+        let c = self.popup(self.main, &m);
+        match c {
+            0 => {}
+            1 => if let Some(i) = i { self.dock.launch(i) },
+            2 => if let Some(i) = app { let on = !self.dock.items[i].pinned; self.dock.pin(i, on); self.save_pins(); },
+            3 => if let Some(i) = app { for &h in &self.dock.items[i].wins { unsafe { let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } } },
+            // Windows shows its own confirmation
+            4 => unsafe { let _ = SHEmptyRecycleBinW(None, None, 0); },
+            n if n >= 100 => if let Some(i) = app { if let Some(&h) = self.dock.items[i].wins.get(n - 100) { sys::activate(h); } },
+            n => self.setting(n),
+        }
+        self.dock.cursor = None;
+        self.dock.wake();
+    }
+
+    fn save_pins(&mut self) { self.cfg.pins = Some(self.dock.pins()); self.cfg.save(); }
+
+    fn settings_menu(&self) -> Vec<(usize, String, bool)> {
+        let c = &self.cfg;
+        vec![(20, "Phóng to icon khi rê chuột".into(), c.magnify), (21, "Hiệu ứng bay vào dock khi thu nhỏ".into(), c.genie), (22, "Tự ẩn dock".into(), c.autohide),
+            (23, format!("Tự động dọn RAM khi trên {}%", c.ram_threshold), c.ram_auto), (24, "Chạy cùng Windows".into(), sys::autostart()), (0, String::new(), false),
+            (25, "Hiện taskbar Windows tạm thời".into(), false), (26, "Mở file cài đặt".into(), false), (27, "Thoát Lumen".into(), false)]
+    }
+
+    fn setting(&mut self, n: usize) {
+        match n {
+            20 => self.cfg.magnify ^= true,
+            21 => self.cfg.genie ^= true,
+            22 => { self.cfg.autohide ^= true; self.dock_edges(false); }
+            23 => self.cfg.ram_auto ^= true,
+            24 => sys::set_autostart(!sys::autostart()),
+            25 => return self.show_tray(),
+            26 => return sys::open("notepad.exe", &format!("\"{}\"", config::dir().join("config.txt").display())),
+            27 => { self.quit = Some(false); return; }
+            _ => return,
+        }
+        self.cfg.save();
+        self.draw_panel();
+        self.dock.wake();
+    }
+
+    fn logo_menu(&mut self) {
+        let mut m: Vec<(usize, String, bool)> = [(40, "Cài đặt Windows"), (41, "Trình quản lý tác vụ"), (42, "File Explorer"), (0, "")].iter().map(|x| (x.0, x.1.to_string(), false)).collect();
+        m.extend(self.settings_menu());
+        m.extend([(0, ""), (43, "Khoá máy"), (44, "Ngủ"), (45, "Khởi động lại…"), (46, "Tắt máy…")].iter().map(|x| (x.0, x.1.to_string(), false)));
+        let sure = |t: PCWSTR| unsafe { MessageBoxW(Some(self.main), t, w!("Lumen"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK };
+        match self.popup(self.main, &m) {
+            40 => sys::open("ms-settings:", ""),
+            41 => sys::open("taskmgr.exe", ""),
+            42 => sys::open("explorer.exe", ""),
+            43 => sys::open("rundll32.exe", "user32.dll,LockWorkStation"),
+            44 => unsafe { let _ = SetSuspendState(0, 0, 0); },
+            45 => if sure(w!("Khởi động lại máy bây giờ?")) { sys::open("shutdown.exe", "/r /t 0") },
+            46 => if sure(w!("Tắt máy bây giờ?")) { sys::open("shutdown.exe", "/s /t 0") },
+            n => self.setting(n),
+        }
+    }
+
+    fn popup(&self, owner: HWND, m: &[(usize, String, bool)]) -> usize {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return 0 };
+            for (id, t, on) in m {
+                let _ = if *id == 0 { AppendMenuW(menu, MF_SEPARATOR, 0, None) }
+                    else { AppendMenuW(menu, if *on { MF_STRING | MF_CHECKED } else { MF_STRING }, *id, pw(&wide(t))) };
+            }
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = SetForegroundWindow(owner);
+            let up = if p.y > self.sh / 2 { TPM_BOTTOMALIGN } else { TPM_TOPALIGN };
+            let r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | up, p.x, p.y, None, owner, None);
+            let _ = DestroyMenu(menu);
+            if r.0 == 0 && owner == self.main { let _ = SetForegroundWindow(self.front); }
+            r.0 as usize
+        }
+    }
+
+    /// Lends the real taskbar for its tray icons; `second` takes it back.
+    fn show_tray(&mut self) {
+        self.peek = Some(Instant::now());
+        unsafe { let _ = ShowWindow(self.dock_view, SW_HIDE); let _ = ShowWindow(self.dock_in, SW_HIDE); }
+        sys::show_taskbar();
+        sys::chord(&[VK_LWIN, VK_B]);
+    }
+
+    fn bar_click(&mut self, h: Hit) {
+        match h {
+            Hit::Logo => self.logo_menu(),
+            Hit::Tray => self.show_tray(),
+            Hit::Ram => self.toggle_panel(),
+            Hit::Cpu => sys::open("taskmgr.exe", ""),
+            Hit::Quick | Hit::Volume => sys::chord(&[VK_LWIN, VK_A]),
+            Hit::Clock => sys::chord(&[VK_LWIN, VK_N]),
+        }
+    }
+
+    // ---- events ----
+
+    fn track(&mut self, h: HWND) {
+        if self.tracked.insert(h.0 as isize) {
+            let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            unsafe { let _ = TrackMouseEvent(&mut t); }
+        }
+    }
+
+    fn handle(&mut self, e: Ev) {
+        let s = self.g.s;
+        match e {
+            Ev::Win(ev, h) => match ev {
+                EVENT_SYSTEM_FOREGROUND => self.front_changed(),
+                EVENT_SYSTEM_MOVESIZEEND => self.remember(h),
+                EVENT_SYSTEM_CAPTURESTART => if sys::on_minimize_button(h, s) { self.remember(unsafe { GetAncestor(h, GA_ROOT) }); self.native_pause(); },
+                EVENT_SYSTEM_MINIMIZESTART => { if self.genie.as_ref().is_none_or(|g| g.source() != h) { self.pour(h, false); } self.dirty.get_or_insert_with(Instant::now); }
+                EVENT_OBJECT_NAMECHANGE => if h == self.front && sys::is_app_window(h) {
+                    let t = sys::title_of(h);
+                    self.bar.info.title = if t == self.bar.info.app { String::new() } else { t };
+                    self.bar.draw(&self.g);
+                },
+                _ => {
+                    if ev == EVENT_OBJECT_SHOW && self.peek.is_none() && matches!(sys::class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") { sys::hide_taskbar(); }
+                    self.dirty.get_or_insert_with(Instant::now);
+                }
+            },
+            Ev::Msg(h, m, w, l) => {
+                let (px, py) = xy(l);
+                let (x, y) = (px / s, py / s);
+                if m == WM_MOUSEMOVE { self.track(h); }
+                if m == WM_MOUSELEAVE { self.tracked.remove(&(h.0 as isize)); }
+                if h == self.main {
+                    match m {
+                        WM_TIMER => self.second(),
+                        WM_CLOSE => self.quit = Some(false),
+                        TEST_TOGGLE => {
+                            let t = HWND(w as _);
+                            unsafe {
+                                if IsIconic(t).as_bool() { self.pour(t, true); }
+                                else { self.remember(t); self.native_pause(); let _ = ShowWindowAsync(t, SW_MINIMIZE); }
+                            }
+                        }
+                        WM_DISPLAYCHANGE => if unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) } != (self.sw, self.sh) { self.quit = Some(true) },
+                        WM_ENDSESSION if w != 0 => sys::restore_taskbar(),
+                        _ if m == CREATED.get() => { sys::hide_taskbar(); self.dock_edges(true); self.layer(); }
+                        _ => {}
+                    }
+                } else if h == self.dock_in {
+                    let sx = self.area.0 as f32 / s + x;
+                    match m {
+                        WM_MOUSEMOVE => {
+                            if let Some((i, x0)) = self.press {
+                                if self.dock.drag.is_none() && (sx - x0).abs() > 8.0 && self.dock.items.get(i).is_some_and(|i| i.kind == Kind::App) { self.dock.drag = Some(i); }
+                            }
+                            self.dock.cursor = Some(sx);
+                            self.dock.drag_to(sx);
+                        }
+                        // test runs post fake mouse moves, which Windows answers with a leave at once
+                        WM_MOUSELEAVE => if !(cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some()) { self.dock.cursor = None },
+                        WM_LBUTTONDOWN => { self.press = self.dock.hit(sx).map(|i| (i, sx)); unsafe { SetCapture(h); } }
+                        WM_LBUTTONUP => {
+                            unsafe { let _ = ReleaseCapture(); }
+                            let p = self.press.take();
+                            if let Some(i) = self.dock.drag.take() { self.dock.pin(i, true); self.save_pins(); }
+                            else if let (Some((i, _)), Some(j)) = (p, self.dock.hit(sx)) { if i == j { self.click(i); } }
+                        }
+                        WM_MBUTTONUP => if let Some(i) = self.dock.hit(sx) { if self.dock.items[i].kind == Kind::App { self.dock.launch(i); } },
+                        WM_RBUTTONUP => { let i = self.dock.hit(sx); self.dock_menu(i); }
+                        _ => {}
+                    }
+                    self.dock.wake();
+                } else if h == self.bar_h {
+                    match m {
+                        WM_MOUSEMOVE => self.bar.over = self.bar.hit(x),
+                        WM_MOUSELEAVE => self.bar.over = None,
+                        WM_LBUTTONUP => if let Some(k) = self.bar.hit(x) { self.bar_click(k) },
+                        WM_RBUTTONUP => self.logo_menu(),
+                        WM_MOUSEWHEEL => {
+                            let up = (w >> 16) as u16 as i16 > 0;
+                            if let Some(v) = &self.vol { unsafe {
+                                if let Ok(a) = v.GetMasterVolumeLevelScalar() { let _ = v.SetMasterVolumeLevelScalar((a + if up { 0.02 } else { -0.02 }).clamp(0.0, 1.0), std::ptr::null()); let _ = v.SetMute(false, std::ptr::null()); }
+                            } }
+                            self.read_volume();
+                        }
+                        _ => {}
+                    }
+                    self.bar.draw(&self.g);
+                } else if self.panel.as_ref().is_some_and(|p| p.h == h) {
+                    let over = Panel::hit(self.panel.as_ref().unwrap().starts, x, y);
+                    match m {
+                        // a menu or a question of the card itself hands the focus back before this is read
+                        WM_ACTIVATE if w & 0xffff == 0 && unsafe { GetForegroundWindow() } != h => self.panel.as_mut().unwrap().closing = true,
+                        WM_KEYDOWN if w == VK_ESCAPE.0 as usize => self.panel.as_mut().unwrap().closing = true,
+                        WM_MOUSEMOVE => { let p = self.panel.as_mut().unwrap(); if p.over != over { p.over = over; self.draw_panel(); } }
+                        WM_LBUTTONUP => if let Some(a) = over { self.panel_act(a) },
+                        WM_RBUTTONUP => if let Some(Act::Row(n) | Act::Close(n)) = over { self.row_menu(n) },
+                        WM_MOUSEWHEEL => {
+                            let max = self.starts.len().saturating_sub(panel::LINES);
+                            let p = self.panel.as_mut().unwrap();
+                            p.scroll = if (w >> 16) as u16 as i16 > 0 { p.scroll.saturating_sub(1) } else { (p.scroll + 1).min(max) };
+                            self.draw_panel();
+                        }
+                        _ => {}
+                    }
+                } else if self.pad.as_ref().is_some_and(|p| p.h == h && !p.closing) {
+                    let p = self.pad.as_mut().unwrap();
+                    match m {
+                        WM_ACTIVATE if w & 0xffff == 0 => self.close_pad(false),
+                        WM_MOUSEMOVE => p.hover(x, y),
+                        WM_MOUSEWHEEL => p.wheel((w >> 16) as u16 as i16 as f32 / 120.0),
+                        WM_LBUTTONUP => match p.at(x, y).and_then(|n| p.app(n)) { Some(a) => self.start(a), None => self.close_pad(true) },
+                        WM_CHAR => {
+                            match char::from_u32(w as u32) {
+                                Some('\u{8}') => { p.query.pop(); }
+                                Some(c) if !c.is_control() => p.query.push(c),
+                                _ => return,
+                            }
+                            p.filter(&self.g);
+                        }
+                        WM_KEYDOWN => match VIRTUAL_KEY(w as u16) {
+                            VK_ESCAPE => self.close_pad(true),
+                            VK_RETURN => if let Some(a) = p.chosen() { self.start(a) },
+                            VK_LEFT => p.arrow(-1, 0), VK_RIGHT => p.arrow(1, 0), VK_UP => p.arrow(0, -1), VK_DOWN => p.arrow(0, 1),
+                            _ => {}
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// One frame; true while anything moves.
+    fn step(&mut self, dt: f32) -> bool {
+        if self.genie.is_none() && self.dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(90)) { self.refresh(); }
+        // hides shortly after the cursor left, so that slipping off for a moment does not close it
+        let held = self.dock.cursor.is_some() || self.press.is_some() || !self.cfg.autohide;
+        if held { self.seen = Instant::now(); }
+        let hide = !held && self.seen.elapsed() > Duration::from_millis(350);
+        if hide != self.dock.hidden { self.dock.hidden = hide; self.dock.wake(); }
+        let mut moving = self.dock.step(&self.g, dt, self.cfg.magnify).unwrap_or(false);
+        let s = self.g.s;
+        let (x, y, w, h) = self.dock.area(self.sh as f32 / s);
+        let a = ((x * s) as i32, (y * s) as i32, (w * s) as i32, (h * s).ceil() as i32);
+        if a != self.area { self.area = a; unsafe { let _ = SetWindowPos(self.dock_in, None, a.0, a.1, a.2, a.3, SWP_NOZORDER | SWP_NOACTIVATE); } }
+        moving |= self.bar.step(dt);
+        self.soon = !held && !hide;
+        if let Some(g) = &mut self.genie { if g.step(dt) { moving = true; } else { self.genie = None; } }
+        if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.h; self.panel = None; unsafe { let _ = DestroyWindow(h); } } } }
+        if let Some(p) = &mut self.pad { match p.step(dt) { Some(m) => moving |= m, None => {
+            let h = p.h;
+            self.pad = None;
+            HURRY.store(false, std::sync::atomic::Ordering::Relaxed);
+            unsafe { let _ = DestroyWindow(h); }
+            let _ = self.req.send(Req::Apps);
+        } } }
+        moving
+    }
+}
+
+/// What one cleaning brought, in two short lines.
+fn result(o: &ram::Outcome, auto: bool, time: &str) -> (String, String) {
+    if o.apps.is_empty() { return if o.refused { ("Chưa dọn sâu".into(), "Windows chưa được bạn cho phép".into()) } else { ("Không có app nền nào nên dọn".into(), "App còn lại đang chạy, vừa dùng, hoặc thuộc Windows".into()) }; }
+    // Windows writes trimmed pages out over the next seconds, so the second look is the honest one
+    let mb = o.held.unwrap_or(o.freed);
+    let pct = |f: f32| (f * 100.0).round();
+    let first = if mb < 20 { "Máy đã gọn, gần như không có gì để dọn".into() }
+        else { format!("{} {} ({}% → {}%)", if auto { "Đã tự giải phóng" } else { "Đã giải phóng" }, ram::size((mb as u64) << 20), pct(o.was), pct(o.is)) };
+    // names only: what leaves a program is partly kept compressed, so its figure would not add up to the gain
+    let names = o.apps.iter().take(3).map(|(n, _)| n.trim_end_matches(".exe")).collect::<Vec<_>>().join(", ");
+    let more = o.apps.len().saturating_sub(3);
+    (first, format!("{time} · {names}{}", if more > 0 { format!(" và {more} app khác") } else { String::new() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_note_says_what_happened() {
+        let mut o = ram::Outcome { freed: 100, was: 0.752, is: 0.68, apps: ["a.exe", "b.exe", "c.exe", "d.exe"].map(|n| (n.to_string(), 1)).to_vec(), ..Default::default() };
+        o.held = Some(1229);
+        assert_eq!(result(&o, false, "14:05"), ("Đã giải phóng 1.2 GB (75% → 68%)".into(), "14:05 · a, b, c và 1 app khác".into()));
+        o.held = Some(3);
+        assert!(result(&o, false, "").0.starts_with("Máy đã gọn"));
+        assert!(result(&ram::Outcome { refused: true, ..Default::default() }, false, "").0.starts_with("Chưa dọn sâu"));
+    }
+}
+
+fn dark_menus() {
+    unsafe {
+        if let Ok(m) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) {
+            if let Some(f) = GetProcAddress(m, PCSTR(135 as _)) { let f: extern "system" fn(i32) -> i32 = std::mem::transmute(f); f(2); }
+            if let Some(f) = GetProcAddress(m, PCSTR(136 as _)) { let f: extern "system" fn() = std::mem::transmute(f); f(); }
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let _dq = CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_NONE })?;
+        let hi: HINSTANCE = GetModuleHandleW(None)?.into();
+        for n in [w!("LumenWin"), w!("LumenMain")] {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: hi, lpszClassName: n, hCursor: LoadCursorW(None, IDC_ARROW)?, hbrBackground: HBRUSH::default(), ..Default::default() });
+        }
+        CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
+        dark_menus();
+        let mut l = Lumen::new()?;
+        let mut log: Vec<String> = vec![];
+        let (mut m, mut last, mut moving) = (MSG::default(), Instant::now(), true);
+        while l.quit.is_none() {
+            if !moving {
+                // Sleep until something happens; wake for a pending refresh.
+                let ms = if l.dirty.is_some() || l.soon { 95 } else { u32::MAX };
+                MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                last = Instant::now() - Duration::from_millis(7);
+            }
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
+            l.results();
+            while let Some(e) = QUEUE.with(|q| q.borrow_mut().pop_front()) { l.handle(e); }
+            let now = Instant::now();
+            let dt = (now - last).as_secs_f32().min(0.034);
+            last = now;
+            let on = l.genie.is_some();
+            moving = l.step(dt);
+            let work = now.elapsed();
+            if moving { let _ = DwmFlush(); }
+            // debug builds keep frame times, so that smoothness is measured and not guessed
+            if cfg!(debug_assertions) {
+                if moving { log.push(format!("{} {:.1} {:.2}\n", if on { "fly" } else if l.pad.is_some() { "pad" } else { "dock" }, dt * 1000.0, work.as_secs_f32() * 1000.0)); }
+                else if !log.is_empty() { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(config::dir().join("frames.txt")) { let _ = f.write_all(log.drain(..).collect::<String>().as_bytes()); } }
+            }
+        }
+        l.native_resume(true);
+        for h in [l.bar_h, l.dock_in] { sys::appbar_remove(h); }
+        if l.quit == Some(true) {
+            // the screen changed: start afresh at the new size
+            if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).arg("--again").spawn(); }
+        } else { sys::restore_taskbar(); }
+        // skip teardown of the composition tree; the process ends here
+        std::process::exit(0);
+    }
+}
+
+/// Sits beside the running copy and brings the Windows taskbar back if that copy dies.
+fn watch(pid: u32) {
+    unsafe {
+        let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return };
+        let t = Instant::now();
+        WaitForSingleObject(p, INFINITE);
+        let mut c = 0;
+        let _ = GetExitCodeProcess(p, &mut c);
+        if c == 0 { return; }
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        sys::restore_taskbar();
+        // a crash gets a fresh start, someone ending the task does not
+        if c > 0x8000_0000 && t.elapsed() > Duration::from_secs(20) { if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).spawn(); } }
+    }
+}
+
+/// Real numbers for one cleaning on this PC, written to ram.txt.
+#[cfg(debug_assertions)]
+fn ram_test(auto: bool) {
+    use std::fmt::Write;
+    let mut o = String::new();
+    let front = sys::proc_path(sys::pid_of(unsafe { GetForegroundWindow() })).map(|p| sys::file_name(&p)).unwrap_or_default();
+    let base = sys::memory();
+    let r = ram::clean(&ram::Job { front: front.clone(), auto, ..Default::default() });
+    let _ = writeln!(o, "front {front}, before {:.1}%, avail {} MB, split {:?}", base.0 * 100.0, base.3, ram::split());
+    for (n, b) in &r.apps { let _ = writeln!(o, "  {n} {}", ram::size(*b)); }
+    let _ = writeln!(o, "freed {} MB", r.freed);
+    for s in [10, 20] { std::thread::sleep(Duration::from_secs(10)); let _ = writeln!(o, "+{s}s: {:.1}%, gain {} MB", sys::memory().0 * 100.0, sys::memory().3 as i64 - base.3 as i64); }
+    let _ = std::fs::write(config::dir().join("ram.txt"), o);
+}
+
+pub fn quit_running() {
+    unsafe {
+        let Ok(h) = FindWindowW(w!("LumenMain"), None) else { return };
+        let p = OpenProcess(PROCESS_SYNCHRONIZE, false, sys::pid_of(h));
+        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        if let Ok(p) = p { WaitForSingleObject(p, 5000); let _ = CloseHandle(p); }
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    unsafe { let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+    let com = || unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); };
+    match a.first().map(String::as_str) {
+        Some("--watch") => return watch(a.get(1).and_then(|p| p.parse().ok()).unwrap_or(0)),
+        Some("--quit") => return quit_running(),
+        Some("--restore") => { com(); return sys::restore_taskbar(); }
+        Some("--deep-clean") => { ram::deep(); return; }
+        #[cfg(debug_assertions)]
+        Some("--ram-test") => return ram_test(a.get(1).map(String::as_str) == Some("auto")),
+        #[cfg(debug_assertions)]
+        Some("--startup-list") => {
+            com();
+            let l = startup::list(&sys::all_apps(), &startup::Usage::load());
+            let _ = std::fs::write(config::dir().join("startup.txt"), l.iter().map(|e| format!("{} {} {} | {}\n", e.on, e.needed, e.name, e.icon)).collect::<String>());
+            return;
+        }
+        Some("--install") => { com(); return install::install(); }
+        Some("--uninstall") => { com(); return install::uninstall(a.iter().any(|x| x == "--quiet")); }
+        _ => {}
+    }
+    unsafe {
+        let Ok(m) = CreateMutexW(None, false, w!("Local\\Lumen-running")) else { return };
+        let wait = if a.first().is_some_and(|x| x == "--again") { 6000 } else { 300 };
+        let r = WaitForSingleObject(m, wait);
+        if r != WAIT_OBJECT_0 && r != WAIT_ABANDONED { return; }
+    }
+    if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).args(["--watch", &std::process::id().to_string()]).spawn(); }
+    if let Err(e) = run() {
+        sys::restore_taskbar();
+        let _ = std::fs::write(config::dir().join("error.txt"), format!("{e:?}"));
+        std::process::exit(2);
+    }
+}

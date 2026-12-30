@@ -1,0 +1,55 @@
+# Lumen
+
+Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 700 KB, không cần cài thêm gì.
+
+## Có gì bên trong
+
+- **Dock**: phóng to icon theo chuột, kéo thả để sắp xếp, tự ẩn khi làm việc và hiện lại khi đưa chuột xuống đáy màn hình.
+- **Hiệu ứng thu nhỏ**: cửa sổ bay vào icon của nó trên dock.
+- **Thanh menu**: tên app đang mở, RAM, CPU, âm lượng, mạng, pin, giờ.
+- **Launchpad**: mọi app trong một lưới, gõ để tìm, không cần dấu ("cai dat" ra "Cài đặt").
+- **Bộ nhớ**: xem app nào ngốn RAM, dọn bằng một nút hoặc tự dọn khi vượt ngưỡng. Lần tự dọn nào ít hiệu quả thì lần sau tự giãn ra.
+- **Tự chạy**: danh sách app mở cùng Windows, gạt để tắt. App 7 ngày không dùng được tự tắt khỏi danh sách này và chỉ chạy khi bạn mở.
+
+## Dọn RAM hoạt động thế nào
+
+Lumen yêu cầu các app nền đang rảnh trả lại phần bộ nhớ chúng không dùng tới. Nó không đụng vào app đang mở trước mặt, app đang bận, app bạn đã chọn giữ, hay các phần của Windows. Con số hiển thị là lượng RAM trống cả máy tăng thêm, đo lại sau 20 giây khi các app đã lấy lại phần chúng cần.
+
+"Dọn sâu" xoá thêm phần bộ nhớ đệm ít giá trị nhất của Windows, nên Windows sẽ hỏi quyền quản trị mỗi lần.
+
+Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lại lúc nào cũng được. Bộ gõ, VPN, bảo mật, driver, đồng bộ và trình cập nhật không bao giờ bị tự tắt. Mọi dữ liệu nằm lại trên máy, Lumen không gửi gì ra ngoài.
+
+## Cài đặt
+
+```powershell
+lumen.exe --install     # cài cho người dùng hiện tại, không cần quyền quản trị
+lumen.exe --uninstall   # gỡ
+lumen.exe --quit        # thoát, trả lại taskbar của Windows
+lumen.exe --restore     # hiện lại taskbar nếu có sự cố
+```
+
+Tuỳ chỉnh bằng chuột phải vào nền dock, hoặc sửa `%LOCALAPPDATA%\Lumen\config.txt`.
+
+## Tự build
+
+Cần Rust với toolchain `x86_64-pc-windows-gnu`, thêm `windres` để có icon.
+
+```powershell
+cargo test
+cargo build --release
+```
+
+## Mã nguồn
+
+| File | Nhiệm vụ |
+| --- | --- |
+| `main.rs` | vòng lặp chính, sự kiện, menu |
+| `gfx.rs` | vẽ bằng Windows.UI.Composition và Direct2D |
+| `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
+| `genie.rs` | hiệu ứng thu nhỏ cửa sổ |
+| `ram.rs` | đo và dọn bộ nhớ |
+| `startup.rs` | app tự chạy và theo dõi app ít dùng |
+| `sys.rs` | mọi thứ hỏi Windows: cửa sổ, icon, taskbar, pin, âm thanh |
+| `install.rs`, `config.rs` | cài đặt, gỡ, file cấu hình |
+
+Lumen vẽ bằng CPU nên không đánh thức card đồ hoạ rời. Một tiến trình nhỏ đi kèm sẽ trả lại taskbar của Windows nếu Lumen gặp sự cố.
