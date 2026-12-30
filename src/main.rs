@@ -123,7 +123,7 @@ struct Lumen {
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
     dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>)>,
     /// The picture of the hidden window the cursor is over, ready to fly.
-    pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>,
+    pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
     apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
     imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
     dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
@@ -163,7 +163,7 @@ impl Lumen {
                 std::thread::spawn(move || { if slow { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); } worker(rx, o, slow) });
             }
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -215,6 +215,7 @@ impl Lumen {
         self.check_full(h);
         if h.is_invalid() || sys::pid_of(h) == unsafe { GetCurrentProcessId() } { return; }
         if self.front != h && self.cfg.genie && self.flight.is_none() && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
+        if self.front != h { self.front_at = self.tick; }
         self.front = h;
         if sys::is_app_window(h) {
             self.remember(h);
@@ -292,6 +293,11 @@ impl Lumen {
     fn second(&mut self) {
         if self.genie.is_some() || self.flight.is_some() { return; }
         self.tick += 1;
+        // many programs draw their own minimize button, which nobody can watch, so pictures are taken ahead of time
+        if self.cfg.genie && !self.full {
+            if self.tick == 3 { for h in sys::app_windows() { if unsafe { !IsIconic(h).as_bool() } { let _ = self.shots.send(shot::Ask::Refresh(h.0 as isize)); } } }
+            if (self.tick - self.front_at == 2 || self.tick % 20 == 0) && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
+        }
         // should Windows ever swallow a "mouse left", the dock must not stay open
         let mut c = POINT::default();
         if !cfg!(debug_assertions) && self.dock.cursor.is_some() && self.press.is_none() && unsafe { GetCursorPos(&mut c).is_ok() } {
@@ -747,6 +753,7 @@ impl Lumen {
     /// Lays the live picture over the window first and only then lets the window go.
     fn send_down(&mut self, h: HWND) {
         self.end_flight();
+        self.wanted = None;
         self.remember(h);
         self.native_pause();
         self.take(h);
@@ -764,7 +771,8 @@ impl Lumen {
     /// Fetches the picture of a hidden window while the cursor is still on its way to the click.
     fn prepare(&mut self, h: HWND) {
         let k = h.0 as isize;
-        if self.pic.as_ref().is_some_and(|p| p.0 == k) || self.coming.as_ref().is_some_and(|c| c.0 == k) { return; }
+        if self.pic.as_ref().is_some_and(|p| p.0 == k) || self.wanted.is_some_and(|w| w.0 == k && w.1.elapsed() < Duration::from_secs(3)) { return; }
+        self.wanted = Some((k, Instant::now()));
         let (tx, rx) = channel();
         let tid = self.out.tid;
         let _ = self.shots.send(shot::Ask::Load(k, Box::new(move |i| { let _ = tx.send(i); unsafe { let _ = PostThreadMessageW(tid, WM_NULL, WPARAM(0), LPARAM(0)); } })));
@@ -787,25 +795,36 @@ impl Lumen {
         }
     }
 
-    /// Brings a hidden window back.
+    /// Brings a hidden window back, or one that lay behind others and has nothing to show at once.
     fn bring_back(&mut self, h: HWND) {
         self.end_flight();
         self.genie = None;
+        let k = h.0 as isize;
+        let covered = unsafe { !IsIconic(h).as_bool() };
+        if covered { self.remember(h); }
         if self.cfg.genie && !self.full {
             self.prepare(h);
-            self.receive(Duration::from_millis(60));
-            let win = self.rects.get(&(h.0 as isize)).copied();
-            if let (Some(win), Some(from), Some((k, pic, w, hh))) = (win, self.icon_rect(h), self.pic.take()) {
+            self.receive(Duration::from_millis(if covered { 25 } else { 60 }));
+            let win = self.rects.get(&k).copied().or_else(|| sys::landing(h));
+            if let (Some(win), Some(from)) = (win, self.icon_rect(h)) {
+                let (w, hh) = (win.right - win.left, win.bottom - win.top);
                 // a picture of another size would jump when it lands
-                if k == h.0 as isize && (win.right - win.left - w).abs() < 3 && (win.bottom - win.top - hh).abs() < 3 {
+                let pic = self.pic.take().filter(|p| p.0 == k && (w - p.2).abs() < 3 && (hh - p.3).abs() < 3);
+                let look = match &pic {
+                    Some(p) => Some(flight::Look::Pic(&p.1)),
+                    None if covered => None,
+                    None => self.dock.face(h).map(|b| flight::Look::Icon(b, device::dark())),
+                };
+                if let (Some(look), true) = (look, w > 40 && hh > 40) {
                     self.native_pause();
-                    self.flight = self.stage.start(&self.g, &pic, h, win, from, w < self.sw).ok();
+                    let from = if covered { RECT { left: win.left + w / 60, top: win.top + hh / 60, right: win.right - w / 60, bottom: win.bottom - hh / 60 } } else { from };
+                    self.flight = self.stage.start(&self.g, look, h, win, from, w < self.sw, covered).ok();
                     mark("flight");
                 }
             }
         }
-        // no picture: the quickest way is Windows' own
-        if self.flight.is_none() { self.stage.end(); self.native_resume(true); sys::activate(h); }
+        self.wanted = None;
+        if self.flight.is_none() { self.stage.end(); if !covered { self.native_resume(true); } sys::activate(h); }
     }
 
     fn end_flight(&mut self) {
@@ -841,7 +860,7 @@ impl Lumen {
                     if w.contains(&self.front) && !IsIconic(self.front).as_bool() {
                         if w.len() == 1 { self.send_down(w[0]); }
                         else { sys::activate(*w.last().unwrap()); }
-                    } else if let Some(&h) = w.iter().find(|h| !IsIconic(**h).as_bool()) { sys::activate(h); }
+                    } else if let Some(&h) = w.iter().find(|h| !IsIconic(**h).as_bool()) { self.bring_back(h); }
                     else { self.bring_back(w[0]); }
                 }
             }
@@ -1018,8 +1037,8 @@ impl Lumen {
                             }
                             self.dock.cursor = Some(sx);
                             self.dock.drag_to(sx);
-                            let over = self.dock.hit(sx).map(|i| self.dock.items[i].wins.clone()).filter(|w| self.cfg.genie && !w.is_empty() && w.iter().all(|h| unsafe { IsIconic(*h).as_bool() }));
-                            if let Some(w) = over { self.prepare(w[0]); }
+                            let over = self.dock.hit(sx).map(|i| self.dock.items[i].wins.clone()).filter(|w| self.cfg.genie && !w.is_empty() && !w.contains(&self.front));
+                            if let Some(w) = over { self.prepare(w.iter().copied().find(|h| unsafe { !IsIconic(*h).as_bool() }).unwrap_or(w[0])); }
                         }
                         // test runs post fake mouse moves, which Windows answers with a leave at once
                         WM_MOUSELEAVE => if !(cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some()) { self.dock.cursor = None },

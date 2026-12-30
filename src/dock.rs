@@ -285,6 +285,8 @@ impl Dock {
         let it = self.items.iter().find(|i| i.wins.contains(&h))?;
         Some((it.x, self.vh - MARGIN - LIFT - self.icon, it.size))
     }
+    /// What the icon of this window is painted with, to show it elsewhere too.
+    pub fn face(&self, h: HWND) -> Option<CompositionBrush> { self.items.iter().find(|i| i.has_icon && i.wins.contains(&h))?.icon.Brush().ok() }
     pub fn wake(&mut self) { self.busy = true; }
     pub fn launch(&mut self, i: usize) { let l = self.items[i].app.launch.clone(); self.bounce(i); sys::open(&l, ""); }
 }

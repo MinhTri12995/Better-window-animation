@@ -41,7 +41,7 @@ pub fn set_brightness(v: u8) -> bool {
 }
 
 const THEME: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-fn dark() -> bool {
+pub fn dark() -> bool {
     let (mut v, mut n) = (1u32, 4u32);
     unsafe { let _ = RegGetValueW(HKEY_CURRENT_USER, THEME, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)); }
     v == 0

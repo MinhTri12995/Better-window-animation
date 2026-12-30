@@ -14,7 +14,7 @@ pub enum Ask {
     Take(isize, Sender<()>),
     /// Keep a picture for later unless there is a fresh one.
     Refresh(isize),
-    /// Give me the picture.
+    /// Give me the picture. For a window that is only covered: just if it has dropped its content, as browsers do then.
     Load(isize, Box<dyn FnOnce(Option<Image>) + Send>),
     /// Tell when the window has drawn itself again.
     Watch(isize, Box<dyn FnOnce() + Send>),
@@ -114,7 +114,7 @@ pub fn run(rx: Receiver<Ask>) {
     unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
     let Ok(f) = (unsafe { CoCreateInstance::<_, IWICImagingFactory>(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }) else { return };
     let mut all: HashMap<isize, Shot> = HashMap::new();
-    for a in rx {
+    'next: for a in rx {
         match a {
             Ask::Take(h, done) => {
                 let i = capture(HWND(h as _));
@@ -123,18 +123,41 @@ pub fn run(rx: Receiver<Ask>) {
                 if let Some(i) = i { keep(&f, &mut all, h, &i); }
             }
             Ask::Refresh(h) => if all.get(&h).is_none_or(|s| s.at.elapsed() > Duration::from_secs(60)) { if let Some(i) = capture(HWND(h as _)) { keep(&f, &mut all, h, &i); } },
-            Ask::Load(h, to) => to(all.get(&h).and_then(|s| unpack(&f, &s.jpg))),
+            Ask::Load(h, to) => {
+                let blank = unsafe { IsIconic(HWND(h as _)).as_bool() } || all.contains_key(&h) && capture(HWND(h as _)).is_some_and(|i| variety(&grid(&i)) < 4);
+                to(if blank { all.get(&h).and_then(|s| unpack(&f, &s.jpg)) } else { None })
+            }
             Ask::Watch(h, done) => {
                 let t = Instant::now();
-                while let Some(s) = all.get(&h) {
-                    if t.elapsed() > Duration::from_millis(1500) || capture(HWND(h as _)).is_some_and(|i| drawn(&grid(&i), &s.grid)) { break; }
+                let mut before = 0;
+                while t.elapsed() < Duration::from_millis(1500) {
+                    if let Some(i) = capture(HWND(h as _)) {
+                        let g = grid(&i);
+                        let ok = match all.get(&h) {
+                            Some(s) => drawn(&g, &s.grid),
+                            // never seen before: there is something in it, and no more is being added
+                            None => { let (v, b) = (variety(&g), before); before = v; v > 4 && v <= b + 1 }
+                        };
+                        if ok { done(); if !all.contains_key(&h) { keep(&f, &mut all, h, &i); } note(h, t); continue 'next; }
+                    }
                     std::thread::sleep(Duration::from_millis(12));
                 }
+                note(h, t);
                 crate::mark("drawn");
                 done();
             }
         }
     }
+}
+
+/// How long programs take to come back, in a small local file: the way to see which one is slow.
+fn note(h: isize, t: Instant) {
+    let p = crate::config::dir().join("returns.txt");
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let skip = old.lines().count().saturating_sub(199);
+    let mut s: String = old.lines().skip(skip).map(|l| format!("{l}\n")).collect();
+    s += &format!("{} drawn after {} ms\n", sys::proc_path(sys::pid_of(HWND(h as _))).map(|p| sys::file_name(&p)).unwrap_or_default(), t.elapsed().as_millis());
+    let _ = std::fs::write(p, s);
 }
 
 fn keep(f: &IWICImagingFactory, all: &mut HashMap<isize, Shot>, h: isize, i: &Image) {

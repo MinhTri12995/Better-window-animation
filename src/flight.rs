@@ -9,7 +9,9 @@ const WAKE: f32 = 0.200;
 const FADE: f32 = 0.10;
 
 pub struct Stage { h: HWND, _t: DesktopWindowTarget, root: ContainerVisual }
-pub struct Flight { pub src: HWND, v: SpriteVisual, t: f32, asked: bool, fade: Option<f32> }
+pub struct Flight { pub src: HWND, v: ContainerVisual, wake: f32, t: f32, asked: bool, fade: Option<f32> }
+/// What flies: the picture of the window, or, when there is none yet, a plain pane with the icon of the program.
+pub enum Look<'a> { Pic(&'a CompositionDrawingSurface), Icon(CompositionBrush, bool) }
 /// What the caller has to do now.
 #[derive(PartialEq, Debug)]
 pub enum Now { Fly, Wake, Done }
@@ -34,33 +36,58 @@ impl Stage {
         Ok(())
     }
 
-    pub fn start(&self, g: &Gfx, pic: &CompositionDrawingSurface, src: HWND, win: RECT, from: RECT, round: bool) -> Result<Flight> {
+    pub fn start(&self, g: &Gfx, look: Look, src: HWND, win: RECT, from: RECT, round: bool, covered: bool) -> Result<Flight> {
         let c = &g.comp;
         let (w, h) = ((win.right - win.left) as f32, (win.bottom - win.top) as f32);
         let v = c.CreateSpriteVisual()?;
-        let b = c.CreateSurfaceBrushWithSurface(pic)?;
-        b.SetStretch(CompositionStretch::Fill)?;
-        v.SetBrush(&b)?;
+        let all = c.CreateContainerVisual()?;
+        let mut icon = None;
+        match look {
+            Look::Pic(p) => { let b = c.CreateSurfaceBrushWithSurface(p)?; b.SetStretch(CompositionStretch::Fill)?; v.SetBrush(&b)?; }
+            Look::Icon(b, dark) => {
+                let k = if dark { 32 } else { 243 };
+                v.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 255, R: k, G: k, B: k })?)?;
+                let i = c.CreateSpriteVisual()?;
+                i.SetBrush(&b)?;
+                icon = Some(i);
+            }
+        }
         v.SetSize(v2(w, h))?;
         if round { let r = v2(8.0 * g.s, 8.0 * g.s); v.SetClip(&c.CreateRectangleClipWithSidesAndRadius(0.0, 0.0, w, h, r, r, r, r)?)?; }
         let out = c.CreateCubicBezierEasingFunction(v2(0.16, 1.0), v2(0.3, 1.0))?;
         // the sides open a little later than the rise, which reads as pouring out of the icon
         let wide = c.CreateCubicBezierEasingFunction(v2(0.25, 0.9), v2(0.3, 1.0))?;
-        let run = |what: &str, a: f32, z: f32, e: &CubicBezierEasingFunction, secs: f32| -> Result<()> {
+        let run = |v: &Visual, what: &str, a: f32, z: f32, e: &CubicBezierEasingFunction, secs: f32| -> Result<()> {
             let k = c.CreateScalarKeyFrameAnimation()?;
             k.InsertKeyFrame(0.0, a)?;
             k.InsertKeyFrameWithEasingFunction(1.0, z, e)?;
             k.SetDuration(TimeSpan { duration: (secs * 1e7) as i64 })?;
             v.StartAnimation(&HSTRING::from(what), &k)
         };
-        run("Offset.X", from.left as f32, win.left as f32, &wide, FLY)?;
-        run("Offset.Y", from.top as f32, win.top as f32, &out, FLY)?;
-        run("Scale.X", (from.right - from.left) as f32 / w, 1.0, &wide, FLY)?;
-        run("Scale.Y", (from.bottom - from.top) as f32 / h, 1.0, &out, FLY)?;
-        run("Opacity", 0.0, 1.0, &out, 0.09)?;
-        self.root.Children()?.InsertAtTop(&v)?;
+        let pane: Visual = v.cast()?;
+        run(&pane, "Offset.X", from.left as f32, win.left as f32, &wide, FLY)?;
+        run(&pane, "Offset.Y", from.top as f32, win.top as f32, &out, FLY)?;
+        run(&pane, "Scale.X", (from.right - from.left) as f32 / w, 1.0, &wide, FLY)?;
+        run(&pane, "Scale.Y", (from.bottom - from.top) as f32 / h, 1.0, &out, FLY)?;
+        run(&all.cast()?, "Opacity", 0.0, 1.0, &out, if covered { 0.06 } else { 0.09 })?;
+        all.Children()?.InsertAtTop(&v)?;
+        let quick = icon.is_some();
+        if let Some(i) = icon {
+            // the icon itself keeps its shape while the pane opens around it
+            let z = 88.0 * g.s;
+            i.SetSize(v2(z, z))?;
+            let k = (from.right - from.left) as f32 / z;
+            let i: Visual = i.cast()?;
+            run(&i, "Offset.X", from.left as f32, win.left as f32 + (w - z) / 2.0, &wide, FLY)?;
+            run(&i, "Offset.Y", from.top as f32, win.top as f32 + (h - z) / 2.0, &out, FLY)?;
+            run(&i, "Scale.X", k, 1.0, &out, FLY)?;
+            run(&i, "Scale.Y", k, 1.0, &out, FLY)?;
+            all.Children()?.InsertAtTop(&i)?;
+        }
+        self.end();
+        self.root.Children()?.InsertAtTop(&all)?;
         unsafe { let _ = SetWindowPos(self.h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
-        Ok(Flight { src, v, t: 0.0, asked: false, fade: None })
+        Ok(Flight { src, v: all, wake: if covered { 0.07 } else if quick { 0.12 } else { WAKE }, t: 0.0, asked: false, fade: None })
     }
 
     pub fn end(&self) {
@@ -72,7 +99,7 @@ impl Stage {
 impl Flight {
     pub fn step(&mut self, dt: f32) -> Now {
         self.t += dt;
-        if !self.asked && self.t >= WAKE { self.asked = true; return Now::Wake; }
+        if !self.asked && self.t >= self.wake { self.asked = true; return Now::Wake; }
         // should no word come, the picture must not stay for ever
         if self.fade.is_none() && self.t > 2.2 { self.drawn(); }
         if let Some(f) = &mut self.fade {

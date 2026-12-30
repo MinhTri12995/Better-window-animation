@@ -148,6 +148,23 @@ pub fn frame_rect(h: HWND) -> RECT {
     r
 }
 
+/// Where a minimized window will come back to, for one that was never seen open.
+pub fn landing(h: HWND) -> Option<RECT> {
+    unsafe {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(h, &mut p).ok()?;
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromRect(&p.rcNormalPosition, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() { return None; }
+        if p.flags.contains(WPF_RESTORETOMAXIMIZED) { return Some(m.rcWork); }
+        // the stored place counts from the free part of the screen and includes the invisible border
+        let (dx, dy, d) = (m.rcWork.left - m.rcMonitor.left, m.rcWork.top - m.rcMonitor.top, windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96));
+        use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
+        let b = GetSystemMetricsForDpi(SM_CXSIZEFRAME, d) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, d) - 1;
+        let r = p.rcNormalPosition;
+        Some(RECT { left: r.left + dx + b, top: r.top + dy, right: r.right + dx - b, bottom: r.bottom + dy - b })
+    }
+}
+
 pub fn is_fullscreen(h: HWND, w: i32, hgt: i32) -> bool {
     if h.is_invalid() || cloaked(h) || pid_of(h) == unsafe { GetCurrentProcessId() } { return false; }
     if matches!(class_of(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Windows.UI.Core.CoreWindow" | "XamlExplorerHostIslandWindow" | "ForegroundStaging" | "MultitaskingViewFrame") { return false; }
