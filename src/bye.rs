@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 use windows::{core::*, Foundation::TimeSpan, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::{Foundation::*, UI::WindowsAndMessaging::*}};
 
 const LEAVE: f32 = 0.62;
+/// While the program cleans up and the windows beneath draw themselves, the machine is busy; the picture lies still for that moment.
+const HOLD: f32 = 0.09;
 const SMALL: f32 = 0.88;
 /// A program that wants to ask something first must not stay hidden under its own picture.
 const COVER: Duration = Duration::from_millis(600);
 
-struct Ready { src: isize, win: RECT, v: ContainerVisual, over: Option<Instant>, at: Instant }
-pub struct Bye { h: HWND, _t: DesktopWindowTarget, root: ContainerVisual, ready: Option<Ready>, gone: Vec<(ContainerVisual, f32)> }
+struct Ready { src: isize, win: RECT, v: SpriteVisual, over: Option<Instant>, at: Instant }
+pub struct Bye { h: HWND, _t: DesktopWindowTarget, root: ContainerVisual, ready: Option<Ready>, gone: Vec<(SpriteVisual, f32)> }
 
 /// The close button sits in the last 50 by 40 dips of the title bar, whoever draws it.
 pub fn on_close(win: &RECT, p: POINT, s: f32) -> bool {
@@ -41,21 +43,18 @@ impl Bye {
     pub fn prepare(&mut self, g: &Gfx, src: HWND, win: RECT, im: &Image, round: bool) -> Result<()> {
         self.forget();
         let (w, h, s) = (im.w as f32, im.h as f32, g.s);
-        let sf = g.surface(w / s, h / s, 1.0, |c| c.image(im, 0.0, 0.0, w / s, h / s))?;
+        let sf = g.surface(w / s, h / s, 1.0, |c| if round { c.round_image(im, 0.0, 0.0, w / s, h / s, 8.0) } else { c.image(im, 0.0, 0.0, w / s, h / s) })?;
         let v = g.comp.CreateSpriteVisual()?;
         v.SetBrush(&g.comp.CreateSurfaceBrushWithSurface(&sf)?)?;
         v.SetSize(v2(w, h))?;
-        if round { let r = v2(8.0 * s, 8.0 * s); v.SetClip(&g.comp.CreateRectangleClipWithSidesAndRadius(0.0, 0.0, w, h, r, r, r, r)?)?; }
-        let all = g.comp.CreateContainerVisual()?;
-        all.SetSize(v2(w, h))?;
-        all.SetOffset(v3(win.left as f32, win.top as f32))?;
-        all.SetCenterPoint(v3(w / 2.0, h / 2.0))?;
-        all.Children()?.InsertAtTop(&v)?;
+        // one layer with its corners cut into the picture: a clip or a group would cost the graphics chip a pass of its own in every frame
+        v.SetOffset(v3(win.left as f32, win.top as f32))?;
+        v.SetCenterPoint(v3(w / 2.0, h / 2.0))?;
         // one that is still leaving keeps the front; this picture then waits unseen
-        if self.plays() { all.SetOpacity(0.004)?; }
-        self.root.Children()?.InsertAtBottom(&all)?;
+        if self.plays() { v.SetOpacity(0.004)?; }
+        self.root.Children()?.InsertAtBottom(&v)?;
         if !self.plays() { unsafe { let _ = SetWindowPos(self.h, Some(src), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); } }
-        self.ready = Some(Ready { src: src.0 as isize, win, v: all, over: None, at: Instant::now() });
+        self.ready = Some(Ready { src: src.0 as isize, win, v, over: None, at: Instant::now() });
         Ok(())
     }
 
@@ -81,6 +80,7 @@ impl Bye {
                 let k = c.CreateScalarKeyFrameAnimation()?;
                 k.InsertKeyFrame(0.0, a)?;
                 k.InsertKeyFrameWithEasingFunction(1.0, z, e)?;
+                k.SetDelayTime(TimeSpan { duration: (HOLD * 1e7) as i64 })?;
                 k.SetDuration(TimeSpan { duration: (secs * 1e7) as i64 })?;
                 r.v.StartAnimation(&HSTRING::from(what), &k)
             };
@@ -91,7 +91,7 @@ impl Bye {
         };
         if run().is_err() { self.clear(); return false; }
         self.front();
-        self.gone.push((r.v, secs));
+        self.gone.push((r.v, HOLD + secs));
         true
     }
 

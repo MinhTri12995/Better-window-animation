@@ -1206,7 +1206,7 @@ impl Lumen {
         if self.sham.is_some() { p = POINT { x: win.right - 20, y: win.top + 15 }; }
         self.look = Some((Instant::now(), bye::next_look(&win, p, self.g.s)));
         let k = h.0 as isize;
-        if self.bye.covering() || self.alt.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) { return; }
+        if self.bye.covering() || self.alt.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) && (self.bye.holds(k) || self.bye_want.as_ref().is_some_and(|w| w.0 == k)) && self.bye.rect().is_none_or(|r| r == win) { return; }
         // only what lies on the main screen can be shown
         let mid = ((win.left + win.right) / 2, (win.top + win.bottom) / 2);
         let hidden = self.sham.is_none() && unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } != h;
@@ -1309,7 +1309,7 @@ impl Lumen {
         match r {
             Ok(Some(im)) => {
                 let s = self.g.s;
-                let sf = self.g.surface(im.w as f32 / s, im.h as f32 / s, 1.0, |c| c.image(&im, 0.0, 0.0, im.w as f32 / s, im.h as f32 / s));
+                let sf = self.g.surface(im.w as f32 / s, im.h as f32 / s, 1.0, |c| if (im.w as i32) < self.sw - 2 { c.round_image(&im, 0.0, 0.0, im.w as f32 / s, im.h as f32 / s, 8.0) } else { c.image(&im, 0.0, 0.0, im.w as f32 / s, im.h as f32 / s) });
                 self.pic = sf.ok().map(|f| (k, f, im.w as i32, im.h as i32));
                 if let (Some(p), None) = (&self.pic, &self.flight) { let _ = self.stage.preload(&self.g, &p.1); }
                 self.coming = None;
@@ -1584,7 +1584,7 @@ impl Lumen {
                     self.front_changed();
                 }
                 EVENT_SYSTEM_MOVESIZEEND => self.remember(h),
-                EVENT_SYSTEM_CAPTURESTART if self.bye.holds(unsafe { GetAncestor(h, GA_ROOT) }.0 as isize) => self.bye.cover(),
+                EVENT_SYSTEM_CAPTURESTART if self.bye.holds(unsafe { GetAncestor(h, GA_ROOT) }.0 as isize) => { self.native_pause(); self.bye.cover(); }
                 EVENT_SYSTEM_CAPTURESTART => if sys::on_minimize_button(h, s) { let h = unsafe { GetAncestor(h, GA_ROOT) }; self.remember(h); self.native_pause(); self.take(h); self.taken = None; },
                 EVENT_SYSTEM_MINIMIZESTART => { self.drop_bye(); if let Some(g) = self.genie.as_mut().filter(|g| g.source() == h) { g.go(); } if self.genie.as_ref().is_none_or(|g| g.source() != h) { self.pour(h); } self.dirty.get_or_insert_with(Instant::now); }
                 EVENT_OBJECT_NAMECHANGE => if h == self.front && sys::is_app_window(h) {

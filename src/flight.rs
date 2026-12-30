@@ -42,6 +42,8 @@ impl Stage {
         let v = c.CreateSpriteVisual()?;
         let all = c.CreateContainerVisual()?;
         let mut icon = None;
+        // a picture has its corners cut already; a clip costs the graphics chip more
+        let round = round && matches!(look, Look::Icon(..));
         match look {
             Look::Pic(p) => { let b = c.CreateSurfaceBrushWithSurface(p)?; b.SetStretch(CompositionStretch::Fill)?; v.SetBrush(&b)?; }
             Look::Icon(b, dark) => {
