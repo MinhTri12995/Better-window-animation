@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
-mod bar; mod calendar; mod card; mod config; mod control; mod device; mod dock; mod genie; mod gfx; mod install; mod pad; mod panel; mod ram; mod startup; mod sys;
+mod bar; mod calendar; mod card; mod config; mod control; mod device; mod dock; mod flight; mod genie; mod gfx; mod install; mod motion; mod net; mod pad; mod panel; mod ram; mod shot; mod startup; mod sys;
 
 use bar::{Bar, Hit};
 use config::Config;
@@ -18,6 +18,15 @@ use windows::{
         UI::{Accessibility::*, Controls::WM_MOUSELEAVE, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
 };
+
+/// Test builds note what happened when, on the clock the screen films use.
+pub fn mark(what: &str) {
+    if !cfg!(debug_assertions) { return; }
+    use {std::io::Write, windows::Win32::System::Performance::*};
+    let (mut t, mut f) = (0, 0);
+    unsafe { let _ = QueryPerformanceCounter(&mut t); let _ = QueryPerformanceFrequency(&mut f); }
+    if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(config::dir().join("marks.txt")) { let _ = writeln!(o, "{:.1} {what}", t as f64 * 1000.0 / f as f64); }
+}
 
 pub enum Ev { Msg(HWND, u32, usize, isize), Win(u32, HWND) }
 
@@ -68,7 +77,7 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Slow(u8), Device(control::State, Option<Option<Image>>) }
+enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Device(control::State, Option<Option<Image>>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
@@ -82,7 +91,7 @@ fn devices(rx: Receiver<device::Ask>, out: Out) {
     while let Ok(mut a) = rx.recv() {
         // a slider sends many values; only the newest counts
         let mut rest = vec![];
-        for n in rx.try_iter() { if matches!((a, n), (device::Ask::Bright(_), device::Ask::Bright(_)) | (device::Ask::Read, _)) { a = n; } else { rest.push(n); } }
+        for n in rx.try_iter() { if matches!((&a, &n), (device::Ask::Bright(_), device::Ask::Bright(_)) | (device::Ask::Read, _)) { a = n; } else { rest.push(n); } }
         for a in std::iter::once(a).chain(rest) {
             let (s, cover) = device::run(a, &song);
             song = s.song.clone();
@@ -112,7 +121,9 @@ fn worker(rx: Receiver<Req>, out: Out, slow: bool) {
 struct Lumen {
     cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
-    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>,
+    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>)>,
+    /// The picture of the hidden window the cursor is over, ready to fly.
+    pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>,
     apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
     imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
     dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
@@ -135,8 +146,12 @@ impl Lumen {
             let dock_in = window(w!("Lumen dock input"), TOUCH, 0, sh - 2, 10, 2)?;
             let bar_h = window(w!("Lumen bar"), TOUCH, 0, 0, sw, (bar::H * s).round() as i32)?;
             let genie_h = window(w!("Lumen genie"), VIEW, 0, 0, sw, sh)?;
-            for h in [dock_view, genie_h] { SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA)?; }
+            let fly_h = window(w!("Lumen flight"), VIEW, 0, 0, sw, sh)?;
+            for h in [dock_view, genie_h, fly_h] { SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA)?; }
             let w = sw as f32 / s;
+            let stage = flight::Stage::new(&g, fly_h)?;
+            let (shots, shot_rx) = channel();
+            std::thread::spawn(move || shot::run(shot_rx));
             let dock = Dock::new(&g, dock_view, w, &cfg)?;
             let bar = Bar::new(&g, bar_h, w)?;
             let (tx, res) = channel();
@@ -148,7 +163,7 @@ impl Lumen {
                 std::thread::spawn(move || { if slow { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); } worker(rx, o, slow) });
             }
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -199,6 +214,7 @@ impl Lumen {
         let h = unsafe { GetForegroundWindow() };
         self.check_full(h);
         if h.is_invalid() || sys::pid_of(h) == unsafe { GetCurrentProcessId() } { return; }
+        if self.front != h && self.cfg.genie && self.flight.is_none() && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
         self.front = h;
         if sys::is_app_window(h) {
             self.remember(h);
@@ -274,7 +290,7 @@ impl Lumen {
     }
 
     fn second(&mut self) {
-        if self.genie.is_some() { return; }
+        if self.genie.is_some() || self.flight.is_some() { return; }
         self.tick += 1;
         // should Windows ever swallow a "mouse left", the dock must not stay open
         let mut c = POINT::default();
@@ -292,7 +308,10 @@ impl Lumen {
             self.draw_panel();
         }
         self.feed_pop();
-        if self.tick % 2 == 0 && matches!(&self.pop, Some(Pop::Control(c)) if c.drag.is_none()) { self.ask_device(device::Ask::Read); }
+        let page = match &self.pop { Some(Pop::Control(c)) if c.drag.is_none() => Some(c.page()), _ => None };
+        if let (Some(p), 0) = (page, self.tick % 2) {
+            self.ask_device(match p { None => device::Ask::Read, Some(control::Page::Wifi) => device::Ask::Nets { look: self.tick % 16 == 0 }, Some(control::Page::Bt) => device::Ask::Devices });
+        }
         // the Windows taskbar comes back on its own now and then
         match self.peek {
             Some(t) => {
@@ -405,13 +424,17 @@ impl Lumen {
                     }
                 }
                 Res::App(h, pid, a) => { self.apps.learn(h, pid, a); self.dirty.get_or_insert_with(Instant::now); if self.front.0 as isize == h { self.front_name(); } }
+                Res::Drawn(h) => if let Some(f) = self.flight.as_mut().filter(|f| f.src.0 as isize == h) { f.drawn(); },
                 Res::Slow(n) => { self.bar.info.net = n; self.vol = sys::endpoint(); self.bar.draw(&self.g); }
                 Res::Device(s, cover) => {
                     if let Some(im) = cover { self.cover = im.map(Rc::new); }
                     if let Some(Pop::Control(c)) = &mut self.pop {
                         // while the hand is on a slider its own value is the newer one
                         let bright = if c.drag.is_some() { c.st.bright } else { s.bright };
-                        let s = control::State { bright, ..s };
+                        // lists come only when asked for; until then the last ones stand
+                        let refused = if s.nets.is_some() { false } else { s.refused || c.st.refused };
+                        let s = control::State { bright, refused, nets: s.nets.clone().or(c.st.nets.take()), devs: s.devs.clone().or(c.st.devs.take()), ..s };
+                        if s.nets.iter().flatten().any(|n| n.on && Some(&n.name) == c.joining.as_ref()) { c.joining = None; }
                         if c.st != s || c.cover.as_ref().map(Rc::as_ptr) != self.cover.as_ref().map(Rc::as_ptr) { (c.st, c.cover, c.dirty) = (s, self.cover.clone(), true); }
                     }
                 }
@@ -580,6 +603,28 @@ impl Lumen {
         let Some(Pop::Control(c)) = &mut self.pop else { return };
         c.dirty = true;
         let mut leave = false;
+        let page = c.page();
+        match a {
+            WifiPage | BtPage => {
+                let p = if a == WifiPage { control::Page::Wifi } else { control::Page::Bt };
+                c.open(&self.g, p);
+                return self.ask_device(if a == WifiPage { device::Ask::Nets { look: true } } else { device::Ask::Devices });
+            }
+            Back => return c.close_page(),
+            Flip => return self.control_act(if page == Some(control::Page::Wifi) { Wifi } else { Bt }),
+            Row(n) if page == Some(control::Page::Wifi) => {
+                let Some(net) = c.st.nets.as_ref().and_then(|v| v.get(n)).cloned() else { return };
+                if net.on { return; }
+                if !net.profile.is_empty() { c.joining = Some(net.name); return self.ask_device(device::Ask::Join(net.profile)); }
+                c.card.closing = true;
+                return sys::open("ms-availablenetworks:", "");
+            }
+            Row(_) | Foot => {
+                c.card.closing = true;
+                return sys::open(match page { Some(control::Page::Wifi) if c.st.refused => "ms-settings:privacy-location", Some(control::Page::Wifi) => "ms-settings:network-wifi", _ => "ms-settings:bluetooth" }, "");
+            }
+            _ => {}
+        }
         // the switch moves at once; the worker's answer corrects it if Windows refused
         let ask = match a {
             Wifi => c.st.wifi.as_mut().map(|b| { *b = !*b; device::Ask::Wifi(*b) }),
@@ -595,8 +640,6 @@ impl Lumen {
         if !leave { return; }
         if let Some(p) = &mut self.pop { p.card().closing = true; }
         match a {
-            WifiPage => sys::open("ms-settings:network-wifi", ""),
-            BtPage => sys::open("ms-settings:bluetooth", ""),
             Night => sys::open("ms-settings:nightlight", ""),
             Battery => sys::open("ms-settings:powersleep", ""),
             Snip => sys::open("ms-screenclip:", ""),
@@ -609,15 +652,16 @@ impl Lumen {
     fn pop_event(&mut self, h: HWND, m: u32, w: usize, x: f32, y: f32) {
         match m {
             WM_ACTIVATE if w & 0xffff == 0 && unsafe { GetForegroundWindow() } != h => { if let Some(p) = &mut self.pop { p.card().closing = true; } return; }
-            WM_KEYDOWN if w == VK_ESCAPE.0 as usize => { if let Some(p) = &mut self.pop { p.card().closing = true; } return; }
+            WM_KEYDOWN if w == VK_ESCAPE.0 as usize => { match &mut self.pop { Some(Pop::Control(c)) if c.page().is_some() => c.close_page(), Some(p) => p.card().closing = true, None => {} } return; }
             _ => {}
         }
         match self.pop.as_mut() {
             Some(Pop::Control(c)) => {
-                let hit = control::hit(x, y);
+                let hit = c.at(x, y);
                 match m {
-                    WM_MOUSEMOVE => { if let Some(a) = c.drag { self.slide(a, x); } else if c.over != hit { (c.over, c.dirty) = (hit, true); } }
-                    WM_MOUSELEAVE => if c.over.take().is_some() { c.dirty = true; },
+                    WM_MOUSEMOVE => { if let Some(a) = c.drag { self.slide(a, x); } else { c.point(hit); } }
+                    WM_MOUSEWHEEL => c.wheel((w >> 16) as u16 as i16 > 0),
+                    WM_MOUSELEAVE => c.point(None),
                     WM_LBUTTONDOWN => if let Some(a @ (control::Act::Bright | control::Act::Volume)) = hit { c.drag = Some(a); unsafe { SetCapture(h); } self.slide(a, x); },
                     WM_LBUTTONUP => if c.drag.take().is_some() { unsafe { let _ = ReleaseCapture(); } c.dirty = true; } else if let Some(a) = hit { self.control_act(a); },
                     _ => {}
@@ -683,16 +727,106 @@ impl Lumen {
         if self.native_off.is_some_and(|t| now || t.elapsed() > Duration::from_millis(900)) { self.native_off = None; sys::set_native_animation(true); }
     }
 
-    fn pour(&mut self, h: HWND, back: bool) -> bool {
-        if !self.cfg.genie || self.full { return false; }
-        if back { self.native_pause(); }
+    /// Windows minimized this one by itself: follow it down.
+    fn pour(&mut self, h: HWND) {
         // still on: Windows already animates this one (Win+D, keyboard)
-        if sys::native_animation() { return false; }
-        if self.genie.as_ref().is_some_and(|g| g.source() == h) { return true; }
-        let (Some(win), Some(to)) = (self.rects.get(&(h.0 as isize)).copied(), self.icon_rect(h)) else { return false };
+        if !self.cfg.genie || self.full || sys::native_animation() { return; }
+        let (Some(win), Some(to)) = (self.rects.get(&(h.0 as isize)).copied(), self.icon_rect(h)) else { return };
         self.genie = None;
-        self.genie = genie::Genie::start(self.genie_h, h, win, to, back);
-        self.genie.is_some()
+        self.genie = genie::Genie::start(self.genie_h, h, win, to, false);
+    }
+
+    /// A picture for the way back, taken as soon as the mouse button goes down.
+    fn take(&mut self, h: HWND) {
+        if !self.cfg.genie || self.full || self.taken.as_ref().is_some_and(|t| t.0 == h.0 as isize) { return; }
+        let (tx, rx) = channel();
+        let _ = self.shots.send(shot::Ask::Take(h.0 as isize, tx));
+        self.taken = Some((h.0 as isize, rx));
+    }
+
+    /// Lays the live picture over the window first and only then lets the window go.
+    fn send_down(&mut self, h: HWND) {
+        self.end_flight();
+        self.remember(h);
+        self.native_pause();
+        self.take(h);
+        if self.cfg.genie && !self.full && self.genie.is_none() {
+            if let (Some(win), Some(to)) = (self.rects.get(&(h.0 as isize)).copied(), self.icon_rect(h)) {
+                self.genie = genie::Genie::start(self.genie_h, h, win, to, true);
+                if self.genie.is_some() { unsafe { let _ = DwmFlush(); } }
+            }
+        }
+        if let Some((_, rx)) = self.taken.take() { let _ = rx.recv_timeout(Duration::from_millis(90)); }
+        mark("minimize asked");
+        unsafe { let _ = ShowWindowAsync(h, SW_MINIMIZE); }
+    }
+
+    /// Fetches the picture of a hidden window while the cursor is still on its way to the click.
+    fn prepare(&mut self, h: HWND) {
+        let k = h.0 as isize;
+        if self.pic.as_ref().is_some_and(|p| p.0 == k) || self.coming.as_ref().is_some_and(|c| c.0 == k) { return; }
+        let (tx, rx) = channel();
+        let tid = self.out.tid;
+        let _ = self.shots.send(shot::Ask::Load(k, Box::new(move |i| { let _ = tx.send(i); unsafe { let _ = PostThreadMessageW(tid, WM_NULL, WPARAM(0), LPARAM(0)); } })));
+        self.coming = Some((k, rx));
+    }
+    fn receive(&mut self, wait: Duration) {
+        let Some((k, rx)) = &self.coming else { return };
+        let r = if wait.is_zero() { rx.try_recv().map_err(|e| e == TryRecvError::Empty) } else { rx.recv_timeout(wait).map_err(|e| e == RecvTimeoutError::Timeout) };
+        let k = *k;
+        match r {
+            Ok(Some(im)) => {
+                let s = self.g.s;
+                let sf = self.g.surface(im.w as f32 / s, im.h as f32 / s, 1.0, |c| c.image(&im, 0.0, 0.0, im.w as f32 / s, im.h as f32 / s));
+                self.pic = sf.ok().map(|f| (k, f, im.w as i32, im.h as i32));
+                if let (Some(p), None) = (&self.pic, &self.flight) { let _ = self.stage.preload(&self.g, &p.1); }
+                self.coming = None;
+            }
+            Err(true) => {}
+            _ => self.coming = None,
+        }
+    }
+
+    /// Brings a hidden window back.
+    fn bring_back(&mut self, h: HWND) {
+        self.end_flight();
+        self.genie = None;
+        if self.cfg.genie && !self.full {
+            self.prepare(h);
+            self.receive(Duration::from_millis(60));
+            let win = self.rects.get(&(h.0 as isize)).copied();
+            if let (Some(win), Some(from), Some((k, pic, w, hh))) = (win, self.icon_rect(h), self.pic.take()) {
+                // a picture of another size would jump when it lands
+                if k == h.0 as isize && (win.right - win.left - w).abs() < 3 && (win.bottom - win.top - hh).abs() < 3 {
+                    self.native_pause();
+                    self.flight = self.stage.start(&self.g, &pic, h, win, from, w < self.sw).ok();
+                    mark("flight");
+                }
+            }
+        }
+        // no picture: the quickest way is Windows' own
+        if self.flight.is_none() { self.stage.end(); self.native_resume(true); sys::activate(h); }
+    }
+
+    fn end_flight(&mut self) {
+        if let Some(f) = self.flight.take() { self.stage.end(); if unsafe { IsIconic(f.src).as_bool() } { sys::activate(f.src); } }
+    }
+
+    /// Drives the flight; true while something moves.
+    fn fly(&mut self, dt: f32) -> bool {
+        let Some(f) = &mut self.flight else { return false };
+        let (now, h) = (f.step(dt), f.src);
+        match now {
+            flight::Now::Wake => {
+                mark("restore asked");
+                sys::activate(h);
+                let (out, k) = (self.out.clone(), h.0 as isize);
+                let _ = self.shots.send(shot::Ask::Watch(k, Box::new(move || out.send(Res::Drawn(k)))));
+            }
+            flight::Now::Done => { mark("landed"); self.flight = None; self.stage.end(); return false; }
+            flight::Now::Fly => {}
+        }
+        true
     }
 
     fn click(&mut self, i: usize) {
@@ -705,10 +839,10 @@ impl Lumen {
                 if w.is_empty() { self.dock.launch(i); return; }
                 unsafe {
                     if w.contains(&self.front) && !IsIconic(self.front).as_bool() {
-                        if w.len() == 1 { self.remember(w[0]); self.native_pause(); let _ = ShowWindowAsync(w[0], SW_MINIMIZE); }
+                        if w.len() == 1 { self.send_down(w[0]); }
                         else { sys::activate(*w.last().unwrap()); }
                     } else if let Some(&h) = w.iter().find(|h| !IsIconic(**h).as_bool()) { sys::activate(h); }
-                    else if !self.pour(w[0], true) { sys::activate(w[0]); }
+                    else { self.bring_back(w[0]); }
                 }
             }
         }
@@ -835,12 +969,13 @@ impl Lumen {
 
     fn handle(&mut self, e: Ev) {
         let s = self.g.s;
+        if let Ev::Win(ev, h) = &e { if [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND].contains(ev) { mark(&format!("event {ev:x} {:?}", h.0)); } }
         match e {
             Ev::Win(ev, h) => match ev {
                 EVENT_SYSTEM_FOREGROUND => self.front_changed(),
                 EVENT_SYSTEM_MOVESIZEEND => self.remember(h),
-                EVENT_SYSTEM_CAPTURESTART => if sys::on_minimize_button(h, s) { self.remember(unsafe { GetAncestor(h, GA_ROOT) }); self.native_pause(); },
-                EVENT_SYSTEM_MINIMIZESTART => { if self.genie.as_ref().is_none_or(|g| g.source() != h) { self.pour(h, false); } self.dirty.get_or_insert_with(Instant::now); }
+                EVENT_SYSTEM_CAPTURESTART => if sys::on_minimize_button(h, s) { let h = unsafe { GetAncestor(h, GA_ROOT) }; self.remember(h); self.native_pause(); self.take(h); self.taken = None; },
+                EVENT_SYSTEM_MINIMIZESTART => { if let Some(g) = self.genie.as_mut().filter(|g| g.source() == h) { g.go(); } if self.genie.as_ref().is_none_or(|g| g.source() != h) { self.pour(h); } self.dirty.get_or_insert_with(Instant::now); }
                 EVENT_OBJECT_NAMECHANGE => if h == self.front && sys::is_app_window(h) {
                     let t = sys::title_of(h);
                     self.bar.info.title = if t == self.bar.info.app { String::new() } else { t };
@@ -862,9 +997,11 @@ impl Lumen {
                         WM_CLOSE => self.quit = Some(false),
                         TEST_TOGGLE => {
                             let t = HWND(w as _);
+                            mark(if l == 1 { "hover" } else { "toggle" });
                             unsafe {
-                                if IsIconic(t).as_bool() { self.pour(t, true); }
-                                else { self.remember(t); self.native_pause(); let _ = ShowWindowAsync(t, SW_MINIMIZE); }
+                                if l == 1 { self.dock.cursor = Some(self.sw as f32 / s / 2.0); self.prepare(t); }
+                                else if IsIconic(t).as_bool() { self.bring_back(t); self.dock.cursor = None; }
+                                else { self.send_down(t); }
                             }
                         }
                         WM_DISPLAYCHANGE => if unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) } != (self.sw, self.sh) { self.quit = Some(true) },
@@ -881,10 +1018,18 @@ impl Lumen {
                             }
                             self.dock.cursor = Some(sx);
                             self.dock.drag_to(sx);
+                            let over = self.dock.hit(sx).map(|i| self.dock.items[i].wins.clone()).filter(|w| self.cfg.genie && !w.is_empty() && w.iter().all(|h| unsafe { IsIconic(*h).as_bool() }));
+                            if let Some(w) = over { self.prepare(w[0]); }
                         }
                         // test runs post fake mouse moves, which Windows answers with a leave at once
                         WM_MOUSELEAVE => if !(cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some()) { self.dock.cursor = None },
-                        WM_LBUTTONDOWN => { self.press = self.dock.hit(sx).map(|i| (i, sx)); unsafe { SetCapture(h); } }
+                        WM_LBUTTONDOWN => {
+                            self.press = self.dock.hit(sx).map(|i| (i, sx));
+                            unsafe { SetCapture(h); }
+                            // this click may hide the window in front
+                            self.taken = None;
+                            if self.press.is_some_and(|p| self.dock.items[p.0].wins == [self.front]) && unsafe { !IsIconic(self.front).as_bool() } { self.take(self.front); }
+                        }
                         WM_LBUTTONUP => {
                             unsafe { let _ = ReleaseCapture(); }
                             let p = self.press.take();
@@ -961,7 +1106,7 @@ impl Lumen {
 
     /// One frame; true while anything moves.
     fn step(&mut self, dt: f32) -> bool {
-        if self.genie.is_none() && self.dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(90)) { self.refresh(); }
+        if self.genie.is_none() && self.flight.is_none() && self.dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(90)) { self.refresh(); }
         // hides shortly after the cursor left, so that slipping off for a moment does not close it
         let held = self.dock.cursor.is_some() || self.press.is_some() || !self.cfg.autohide;
         if held { self.seen = Instant::now(); }
@@ -973,6 +1118,10 @@ impl Lumen {
         let a = ((x * s) as i32, (y * s) as i32, (w * s) as i32, (h * s).ceil() as i32);
         if a != self.area { self.area = a; unsafe { let _ = SetWindowPos(self.dock_in, None, a.0, a.1, a.2, a.3, SWP_NOZORDER | SWP_NOACTIVATE); } }
         moving |= self.bar.step(dt);
+        moving |= self.fly(dt);
+        self.receive(Duration::ZERO);
+        // pictures are large; none is kept once the dock is gone
+        if hide && self.flight.is_none() && self.pic.take().is_some() { self.stage.end(); }
         self.soon = !held && !hide;
         if let Some(g) = &mut self.genie { if g.step(dt) { moving = true; } else { self.genie = None; } }
         if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.card.h; self.panel = None; unsafe { let _ = DestroyWindow(h); } } } }
@@ -1046,17 +1195,19 @@ fn run() -> Result<()> {
                 // Sleep until something happens; wake for a pending refresh.
                 let ms = if l.dirty.is_some() || l.soon { 95 } else { u32::MAX };
                 MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-                last = Instant::now() - Duration::from_millis(7);
+                last = Instant::now() - Duration::from_secs_f32(sys::screen_period().clamp(0.004, 0.034));
             }
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
             l.results();
             while let Some(e) = QUEUE.with(|q| q.borrow_mut().pop_front()) { l.handle(e); }
             let now = Instant::now();
-            let dt = (now - last).as_secs_f32().min(0.034);
+            let dt = motion::frame_time((now - last).as_secs_f32(), if moving { sys::screen_period() } else { 0.0 });
             last = now;
-            let on = l.genie.is_some();
+            let on = l.genie.is_some() || l.flight.is_some();
             moving = l.step(dt);
             let work = now.elapsed();
+            sys::keep_pace(moving);
+            if on || work.as_millis() > 5 { mark(&format!("frame dt {:.1} work {:.1}", dt * 1000.0, work.as_secs_f32() * 1000.0)); }
             if moving { let _ = DwmFlush(); }
             // debug builds keep frame times, so that smoothness is measured and not guessed
             if cfg!(debug_assertions) {

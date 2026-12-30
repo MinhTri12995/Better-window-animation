@@ -11,6 +11,28 @@ use windows::{
     },
 };
 
+/// Seconds between two pictures of the screen as it runs now, so a change of the refresh rate is noticed at once.
+pub fn screen_period() -> f32 {
+    let mut t = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    unsafe { if DwmGetCompositionTimingInfo(HWND::default(), &mut t).is_err() { return 0.0; } }
+    let (n, d) = (t.rateRefresh.uiNumerator, t.rateRefresh.uiDenominator);
+    if n == 0 { 0.0 } else { d as f32 / n as f32 }
+}
+
+/// Windows slows programs without a window in front down to save power. This one has to keep up with the screen;
+/// it asks for full speed, and for a place ahead of busy apps, only while something moves.
+pub fn keep_pace(on: bool) {
+    use std::cell::Cell;
+    thread_local!(static NOW: Cell<Option<bool>> = const { Cell::new(None) });
+    if NOW.replace(Some(on)) == Some(on) { return; }
+    let p = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: 0 };
+    let auto = PROCESS_POWER_THROTTLING_STATE { ControlMask: 0, ..p };
+    unsafe {
+        let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, if on { &p } else { &auto } as *const _ as _, size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32);
+        let _ = SetThreadPriority(GetCurrentThread(), if on { THREAD_PRIORITY_HIGHEST } else { THREAD_PRIORITY_NORMAL });
+    }
+}
+
 pub fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(Some(0)).collect() }
 pub fn pw(v: &[u16]) -> PCWSTR { PCWSTR(v.as_ptr()) }
 unsafe fn take(p: PWSTR) -> String { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as _)); s }

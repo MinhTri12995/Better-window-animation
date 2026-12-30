@@ -5,9 +5,10 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 ## Có gì bên trong
 
 - **Dock**: phóng to icon theo chuột, kéo thả để sắp xếp, tự ẩn khi làm việc và hiện lại khi đưa chuột xuống đáy màn hình.
-- **Hiệu ứng thu nhỏ**: cửa sổ bay vào icon của nó trên dock.
+- **Hiệu ứng ẩn và mở lại**: cửa sổ bay vào icon của nó trên dock. Khi mở lại, hình chụp của cửa sổ bay ra ngay và che đến khi app vẽ xong. Hình chỉ nằm trong RAM, không ghi ra ổ đĩa.
+- **Theo Hz của màn hình**: chuyển động cùng tốc độ trên màn hình 60, 120, 144 hay 165 Hz.
 - **Thanh menu**: tên app đang mở, RAM, CPU, âm lượng, mạng, pin, giờ.
-- **Control Center**: Wi-Fi, Bluetooth, nền tối, nhạc đang phát, độ sáng, âm lượng và pin trong một bảng.
+- **Control Center**: Wi-Fi, Bluetooth, nền tối, nhạc đang phát, độ sáng, âm lượng và pin trong một bảng. Bấm Wi-Fi hoặc Bluetooth, ô nở ra thành danh sách mạng, thiết bị.
 - **Lịch**: bấm vào giờ để xem lịch tháng kèm ngày âm và ngày lễ Việt Nam.
 - **Launchpad**: mọi app trong một lưới, gõ để tìm, không cần dấu ("cai dat" ra "Cài đặt").
 - **Bộ nhớ**: xem app nào ngốn RAM, dọn bằng một nút hoặc tự dọn khi vượt ngưỡng. Lần tự dọn nào ít hiệu quả thì lần sau tự giãn ra.
@@ -50,7 +51,9 @@ cargo build --release
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
 | `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
 | `device.rs` | Wi-Fi, Bluetooth, độ sáng, nền tối, nhạc |
-| `genie.rs` | hiệu ứng thu nhỏ cửa sổ |
+| `net.rs` | danh sách mạng Wi-Fi và thiết bị Bluetooth |
+| `genie.rs`, `flight.rs`, `shot.rs` | cửa sổ bay vào dock, bay ra lại, và hình chụp cho lúc bay ra |
+| `motion.rs` | lò xo và nhịp khung hình, không phụ thuộc Hz |
 | `ram.rs` | đo và dọn bộ nhớ |
 | `startup.rs` | app tự chạy và theo dõi app ít dùng |
 | `sys.rs` | mọi thứ hỏi Windows: cửa sổ, icon, taskbar, pin, âm thanh |

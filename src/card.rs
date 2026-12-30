@@ -1,12 +1,12 @@
 //! What every card under the menu bar shares: frosted glass, a soft frame, one surface to draw on, and how it opens and closes.
-use crate::gfx::*;
+use crate::{gfx::*, motion::Spring};
 use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::HWND};
 
 pub const W: f32 = 340.0;
 /// Room around the card for its shadow.
 pub const M: f32 = 14.0;
 
-pub struct Card { pub h: HWND, _t: DesktopWindowTarget, body: ContainerVisual, pub sf: CompositionDrawingSurface, t: f32, pub closing: bool }
+pub struct Card { pub h: HWND, _t: DesktopWindowTarget, pub body: ContainerVisual, pub face: SpriteVisual, pub sf: CompositionDrawingSurface, t: Spring, a: f32, pub closing: bool }
 
 impl Card {
     /// `x` is where it grows from: the button that opened it, seen from the card's left edge.
@@ -26,19 +26,20 @@ impl Card {
         body.SetCenterPoint(v3(x, 0.0))?;
         body.SetOpacity(0.0)?;
         root.Children()?.InsertAtTop(&body)?;
-        Ok(Card { h, _t: t, body, sf, t: 0.0, closing: false })
+        Ok(Card { h, _t: t, body, face: v, sf, t: Spring::new(0.0, 24.0, 0.8), a: 0.0, closing: false })
     }
 
     /// None once it has closed; Some(moving) before.
     pub fn slide(&mut self, dt: f32) -> Option<bool> {
         let to = if self.closing { 0.0 } else { 1.0 };
-        if self.t == to { return if self.closing { None } else { Some(false) }; }
-        self.t = to + (self.t - to) * (-18.0 * dt).exp();
-        if (self.t - to).abs() < 0.004 { self.t = to; }
-        let k = 0.92 + 0.08 * self.t;
+        if self.closing && self.a == 0.0 { return None; }
+        let moved = self.t.step(to, dt) | (self.a != to);
+        if !moved { return Some(false); }
+        self.a = if self.closing { (self.a - dt / 0.12).max(0.0) } else { (self.a + dt / 0.10).min(1.0) };
+        let k = 0.86 + 0.14 * self.t.x;
         let _ = self.body.SetScale(windows_numerics::Vector3 { x: k, y: k, z: 1.0 });
-        let _ = self.body.SetOffset(v3(0.0, -10.0 * (1.0 - self.t)));
-        let _ = self.body.SetOpacity(self.t);
+        let _ = self.body.SetOffset(v3(0.0, -14.0 * (1.0 - self.t.x)));
+        let _ = self.body.SetOpacity(self.a);
         Some(true)
     }
 }

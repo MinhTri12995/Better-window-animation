@@ -1,7 +1,8 @@
 //! The control center: network, look, music, brightness, sound and battery in one card.
-use crate::{card::{Card, M, W}, gfx::*};
+//! Wi-Fi and Bluetooth open into a sheet of their own: the tile grows over the card and its round button travels along.
+use crate::{card::{Card, M, W}, gfx::*, motion::Spring, net::{Device, Net}};
 use std::rc::Rc;
-use windows::{core::*, Win32::Foundation::HWND};
+use windows::{core::*, UI::Composition::*, Win32::Foundation::HWND};
 
 pub const H: f32 = 420.0;
 const X: f32 = 16.0;
@@ -13,14 +14,14 @@ const TILE: f32 = 0.085;
 
 /// What the worker found out. None: this PC has no such thing.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct State { pub wifi: Option<bool>, pub bt: Option<bool>, pub net: String, pub bright: Option<u8>, pub dark: bool, pub song: Option<Song> }
+pub struct State { pub wifi: Option<bool>, pub bt: Option<bool>, pub net: String, pub bright: Option<u8>, pub dark: bool, pub song: Option<Song>, pub nets: Option<Vec<Net>>, pub refused: bool, pub devs: Option<Vec<Device>> }
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Song { pub title: String, pub artist: String, pub playing: bool }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Act { Wifi, Bt, WifiPage, BtPage, Dark, Night, Prev, Play, Next, Bright, Volume, Battery, Snip, Lock, Settings, Windows }
+pub enum Act { Wifi, Bt, WifiPage, BtPage, Dark, Night, Prev, Play, Next, Bright, Volume, Battery, Snip, Lock, Settings, Windows, Back, Flip, Row(usize), Foot }
 
-pub struct Control { pub card: Card, pub st: State, pub cover: Option<Rc<Image>>, pub over: Option<Act>, pub drag: Option<Act>, pub vol: Option<u8>, pub bat: Option<(u8, bool)>, pub left: Option<u32>, pub dirty: bool, since: f32 }
+pub struct Control { pub card: Card, pub st: State, pub cover: Option<Rc<Image>>, pub over: Option<Act>, pub drag: Option<Act>, pub vol: Option<u8>, pub bat: Option<(u8, bool)>, pub left: Option<u32>, pub dirty: bool, since: f32, sheet: Option<Sheet>, pub joining: Option<String> }
 
 const BAR: f32 = 26.0;
 const Y_MEDIA: f32 = 132.0;
@@ -48,16 +49,43 @@ pub fn hit(x: f32, y: f32) -> Option<Act> {
 
 impl Control {
     pub fn new(g: &Gfx, h: HWND, x: f32) -> Result<Control> {
-        Ok(Control { card: Card::new(g, h, H, x)?, st: State::default(), cover: None, over: None, drag: None, vol: None, bat: None, left: None, dirty: true, since: 1.0 })
+        Ok(Control { card: Card::new(g, h, H, x)?, st: State::default(), cover: None, over: None, drag: None, vol: None, bat: None, left: None, dirty: true, since: 1.0, sheet: None, joining: None })
     }
 
     pub fn step(&mut self, g: &Gfx, dt: f32) -> Option<bool> {
         let moving = self.card.slide(dt)?;
         self.since += dt;
         // sliders follow the hand at 60 pictures a second; more would only heat the CPU
-        if self.dirty && self.since > 0.016 { (self.dirty, self.since) = (false, 0.0); self.draw(g); }
-        Some(moving || self.dirty)
+        if self.dirty && self.since > 0.015 {
+            (self.dirty, self.since) = (false, 0.0);
+            // hidden behind the open sheet it need not be drawn
+            if self.sheet.as_ref().is_none_or(|s| s.closing) { self.draw(g); }
+            if let Some(s) = &mut self.sheet { let _ = s.fill(g, &self.st, self.joining.as_deref()); }
+        }
+        let mut busy = moving || self.dirty;
+        if let Some(s) = &mut self.sheet {
+            busy |= s.work(g);
+            busy |= s.step(dt, &self.card);
+            if s.closing && s.t.x <= 0.02 { let _ = self.card.body.Children().and_then(|c| c.Remove(&s.root)); let _ = self.card.face.SetOpacity(1.0); let _ = self.card.face.SetScale(windows_numerics::Vector3 { x: 1.0, y: 1.0, z: 1.0 }); self.sheet = None; }
+        }
+        Some(busy)
     }
+
+    pub fn page(&self) -> Option<Page> { self.sheet.as_ref().filter(|s| !s.closing).map(|s| s.page) }
+    pub fn open(&mut self, g: &Gfx, page: Page) {
+        if self.sheet.is_some() { return; }
+        self.over = None;
+        if let Ok(mut s) = Sheet::new(g, &self.card, page) { let _ = s.fill(g, &self.st, None); self.sheet = Some(s); }
+        self.dirty = true;
+    }
+    pub fn close_page(&mut self) { if let Some(s) = &mut self.sheet { s.closing = true; self.dirty = true; } }
+    pub fn at(&self, x: f32, y: f32) -> Option<Act> { match &self.sheet { Some(s) => s.hit(x, y), None => hit(x, y) } }
+    pub fn point(&mut self, a: Option<Act>) {
+        if self.over == a { return; }
+        self.over = a;
+        match &mut self.sheet { Some(s) => s.point(a), None => self.dirty = true }
+    }
+    pub fn wheel(&mut self, up: bool) { if let Some(s) = &mut self.sheet { s.to = (s.to + if up { -92.0 } else { 92.0 }).clamp(0.0, s.max()); } }
 
     fn draw(&self, g: &Gfx) {
         let s = &self.st;
@@ -142,9 +170,214 @@ impl Control {
     }
 }
 
+// ---- the sheet a tile opens into ----
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Page { Wifi, Bt }
+
+const LIST: f32 = 66.0;
+const LINE: f32 = 46.0;
+const VIEW: f32 = 294.0;
+const FOOT: f32 = 370.0;
+
+struct Sheet {
+    page: Page, root: ContainerVisual, clip: RectangleClip, knob: SpriteVisual, head: SpriteVisual, foot: SpriteVisual, list: ContainerVisual, light: SpriteVisual,
+    /// The drawn rows and what is on them; `shown` is what they are to become.
+    rows: Vec<(Line, SpriteVisual)>, shown: Option<(Option<bool>, Vec<Line>, String)>, moved: bool, t: Spring, closing: bool, scroll: f32, to: f32, fresh: f32,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Line { pub glyph: &'static str, pub name: String, pub sub: String, pub on: bool, pub locked: bool }
+
+/// The rows of a page, or the sentence that explains why there are none.
+pub fn lines(page: Page, s: &State, joining: Option<&str>) -> (Vec<Line>, String) {
+    match page {
+        Page::Wifi => match (&s.wifi, &s.nets) {
+            (None, _) => (vec![], "Máy này không có Wi-Fi".into()),
+            (Some(false), _) => (vec![], "Wi-Fi đang tắt".into()),
+            _ if s.refused => (vec![], "Windows chỉ cho xem mạng khi bật quyền Vị trí".into()),
+            (_, None) => (vec![], "Đang tìm mạng…".into()),
+            (_, Some(v)) => (v.iter().map(|n| Line {
+                glyph: ["\u{E872}", "\u{E873}", "\u{E874}", "\u{E701}"][(n.bars.clamp(1, 4) - 1) as usize], name: n.name.clone(), on: n.on, locked: n.locked,
+                sub: if n.on { "Đã kết nối" } else if joining == Some(&n.name) { "Đang kết nối…" } else if !n.profile.is_empty() { "Đã lưu, bấm để kết nối" } else if n.locked { "Cần mật khẩu" } else { "Mạng mở, không mật khẩu" }.into(),
+            }).collect(), if v.is_empty() { "Không thấy mạng nào".into() } else { String::new() }),
+        },
+        Page::Bt => match (&s.bt, &s.devs) {
+            (None, _) => (vec![], "Máy này không có Bluetooth".into()),
+            (Some(false), _) => (vec![], "Bluetooth đang tắt".into()),
+            (_, None) => (vec![], "Đang tìm thiết bị…".into()),
+            (_, Some(v)) => (v.iter().map(|d| Line {
+                glyph: match d.kind { 1 => "\u{E7F6}", 2 => "\u{E8EA}", 3 => "\u{E962}", 4 => "\u{E7F8}", _ => "\u{E702}" }, name: d.name.clone(), on: d.on, locked: false,
+                sub: if d.on { "Đã kết nối" } else { "Đã ghép đôi" }.into(),
+            }).collect(), if v.is_empty() { "Chưa ghép đôi thiết bị nào".into() } else { String::new() }),
+        },
+    }
+}
+
+/// The tile a sheet grows from: x, y, w, h.
+fn tile_of(p: Page) -> (f32, f32, f32, f32) { (X, if p == Page::Wifi { 16.0 } else { 70.0 }, HALF, 54.0) }
+
+fn row(g: &Gfx, n: &Line) -> Result<SpriteVisual> {
+    if n.glyph.is_empty() { return g.sprite(W, 60.0, |c| c.text(&n.name, X, 10.0, IN, 40.0, 12.5, 500, Align::Center, white(0.6))); }
+    g.sprite(W, LINE, |c| {
+        c.fill(X, 7.0, 32.0, 32.0, 16.0, if n.on { BLUE } else { white(0.1) });
+        c.glyph(n.glyph, X, 7.0, 32.0, 32.0, 14.0, white(0.95));
+        c.text(&n.name, X + 44.0, 5.0, IN - 80.0, 20.0, 13.0, if n.on { 700 } else { 500 }, Align::Left, white(0.96));
+        c.text(&n.sub, X + 44.0, 23.0, IN - 80.0, 16.0, 11.0, 400, Align::Left, if n.on { [0.5, 0.75, 1.0, 1.0] } else { white(0.5) });
+        if n.on { c.glyph("\u{E73E}", W - X - 26.0, 7.0, 22.0, 32.0, 13.0, [0.5, 0.75, 1.0, 1.0]); }
+        else if n.locked { c.glyph("\u{E72E}", W - X - 26.0, 7.0, 22.0, 32.0, 11.0, white(0.45)); }
+    })
+}
+
+impl Sheet {
+    fn new(g: &Gfx, card: &Card, page: Page) -> Result<Sheet> {
+        let c = &g.comp;
+        let (root, list) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
+        root.SetSize(v2(W, H))?;
+        root.SetOffset(v3(M, M))?;
+        let (x, y, w, h) = tile_of(page);
+        let r = v2(14.0, 14.0);
+        let clip = c.CreateRectangleClipWithSidesAndRadius(x, y, x + w, y + h, r, r, r, r)?;
+        root.SetClip(&clip)?;
+        let back = g.sprite(W, H, |c| c.fill(0.0, 0.0, W, H, 0.0, white(TILE)))?;
+        let (knob, head, light) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, g.sprite(W - 16.0, LINE - 2.0, |c| c.fill(0.0, 0.0, W - 16.0, LINE - 2.0, 11.0, white(0.09)))?);
+        let foot = g.sprite(IN, 36.0, |c| {
+            c.fill(0.0, 0.0, IN, 36.0, 12.0, white(0.11));
+            c.text(if page == Page::Wifi { "Cài đặt Wi-Fi" } else { "Thêm thiết bị, cài đặt Bluetooth" }, 0.0, 0.0, IN, 35.0, 12.5, 600, Align::Center, white(0.95));
+        })?;
+        foot.SetOffset(v3(X, FOOT))?;
+        list.SetSize(v2(W, VIEW))?;
+        list.SetOffset(v3(0.0, LIST))?;
+        list.SetClip(&c.CreateInsetClip()?)?;
+        light.SetOpacity(0.0)?;
+        list.Children()?.InsertAtTop(&light)?;
+        for v in [&back, &head, &foot] { root.Children()?.InsertAtTop(v)?; }
+        root.Children()?.InsertAtTop(&list)?;
+        root.Children()?.InsertAtTop(&knob)?;
+        card.body.Children()?.InsertAtTop(&root)?;
+        Ok(Sheet { page, root, clip, knob, head, foot, list, light, rows: vec![], shown: None, moved: true, t: Spring::new(0.0, 21.0, 0.84), closing: false, scroll: 0.0, to: 0.0, fresh: 0.0 })
+    }
+
+    fn max(&self) -> f32 { (self.shown.as_ref().map_or(0, |s| s.1.len()) as f32 * LINE - VIEW).max(0.0) }
+
+    /// Draws what changed since the last time; the movement itself needs no drawing at all.
+    fn fill(&mut self, g: &Gfx, s: &State, joining: Option<&str>) -> Result<()> {
+        let on = if self.page == Page::Wifi { s.wifi } else { s.bt };
+        let (l, why) = lines(self.page, s, joining);
+        let was = self.shown.take();
+        if was.as_ref().is_none_or(|w| w.0 != on) {
+            g.paint(&self.knob, 32.0, 32.0, 1.2, |c| {
+                c.fill(0.0, 0.0, 32.0, 32.0, 16.0, if on == Some(true) { BLUE } else { white(0.17) });
+                c.glyph(if self.page == Page::Wifi { "\u{E701}" } else { "\u{E702}" }, 0.0, 0.0, 32.0, 32.0, 15.0, WHITE);
+            })?;
+            g.paint(&self.head, W, 60.0, 1.0, |c| {
+                c.glyph("\u{E76B}", 10.0, 14.0, 30.0, 32.0, 13.0, white(0.9));
+                c.text(if self.page == Page::Wifi { "Wi-Fi" } else { "Bluetooth" }, 88.0, 13.0, 150.0, 34.0, 17.0, 700, Align::Left, WHITE);
+                if let Some(on) = on {
+                    c.fill(W - X - 46.0, 17.0, 46.0, 26.0, 13.0, if on { BLUE } else { white(0.2) });
+                    c.fill(W - X - if on { 23.0 } else { 43.0 }, 20.0, 20.0, 20.0, 10.0, WHITE);
+                }
+                c.fill(X, 59.0, IN, 1.0, 0.0, white(0.09));
+            })?;
+        }
+        if was.as_ref().is_none_or(|w| w.1 != l || w.2 != why) {
+            let first = was.as_ref().is_none_or(|w| w.1.is_empty() || l.is_empty());
+            if first { for r in self.rows.drain(..) { self.list.Children()?.Remove(&r.1)?; } }
+            if first { self.fresh = 0.0; }
+        }
+        self.shown = Some((on, l, why));
+        self.to = self.to.min(self.max());
+        Ok(())
+    }
+
+    /// Draws two rows at most: a whole list at once would hold up the movement. True while there is more to do.
+    fn work(&mut self, g: &Gfx) -> bool {
+        let Some((_, l, why)) = &self.shown else { return false };
+        let word = [Line { glyph: "", name: why.clone(), sub: String::new(), on: false, locked: false }];
+        let want = if l.is_empty() { &word[..] } else { &l[..] };
+        // touching the visuals, even just asking for them, wakes the message loop again: without this it would never sleep
+        if self.rows.len() == want.len() && self.rows.iter().zip(want).all(|(r, w)| r.0 == *w) { return false; }
+        let Ok(all) = self.list.Children() else { return false };
+        while self.rows.len() > want.len() { if let Some(r) = self.rows.pop() { let _ = all.Remove(&r.1); } }
+        let mut n = 0;
+        for (i, w) in want.iter().enumerate() {
+            if self.rows.get(i).is_some_and(|r| r.0 == *w) { continue; }
+            if n == 2 { return true; }
+            n += 1;
+            self.moved = true;
+            let Ok(v) = row(g, w) else { return false };
+            let _ = v.SetOpacity(0.0);
+            let _ = all.InsertAtTop(&v);
+            if i < self.rows.len() { let _ = all.Remove(&self.rows[i].1); self.rows[i] = (w.clone(), v); } else { self.rows.push((w.clone(), v)); }
+        }
+        n > 0
+    }
+
+    fn step(&mut self, dt: f32, card: &Card) -> bool {
+        let mut moving = self.t.step(!self.closing as u8 as f32, dt) | std::mem::take(&mut self.moved);
+        if self.fresh < 1.0 { self.fresh = (self.fresh + dt / 0.42).min(1.0); moving = true; }
+        if self.scroll != self.to { self.scroll = self.to + (self.scroll - self.to) * (-20.0 * dt).exp(); if (self.scroll - self.to).abs() < 0.2 { self.scroll = self.to; } moving = true; }
+        if !moving { return false; }
+        let p = self.t.x;
+        let mix = |a: f32, b: f32| a + (b - a) * p;
+        let (x, y, w, h) = tile_of(self.page);
+        let _ = self.place(p, [mix(x, 0.0), mix(y, 0.0), mix(x + w, W), mix(y + h, H)], mix(14.0, 18.0), (mix(x + 10.0, 46.0), mix(y + 11.0, 14.0)));
+        // the other tiles step back
+        let _ = card.face.SetOpacity((1.0 - p * 2.2).clamp(0.0, 1.0));
+        let k = 1.0 - 0.05 * p.clamp(0.0, 1.0);
+        let _ = card.face.SetCenterPoint(v3(W / 2.0, H / 2.0));
+        let _ = card.face.SetScale(windows_numerics::Vector3 { x: k, y: k, z: 1.0 });
+        moving
+    }
+
+    fn place(&self, p: f32, r: [f32; 4], round: f32, knob: (f32, f32)) -> Result<()> {
+        self.clip.SetLeft(r[0])?; self.clip.SetTop(r[1])?; self.clip.SetRight(r[2])?; self.clip.SetBottom(r[3])?;
+        let q = v2(round, round);
+        self.clip.SetTopLeftRadius(q)?; self.clip.SetTopRightRadius(q)?; self.clip.SetBottomLeftRadius(q)?; self.clip.SetBottomRightRadius(q)?;
+        self.knob.SetOffset(v3(knob.0, knob.1))?;
+        let late = ((p - 0.35) / 0.65).clamp(0.0, 1.0);
+        self.head.SetOpacity(late)?;
+        self.head.SetOffset(v3(-14.0 * (1.0 - p), 0.0))?;
+        self.foot.SetOpacity(late)?;
+        self.foot.SetOffset(v3(X, FOOT + 30.0 * (1.0 - p)))?;
+        for (n, (_, v)) in self.rows.iter().enumerate() {
+            // one after the other, the way cards are dealt
+            let q = ((self.fresh * 1.6 - n.min(6) as f32 * 0.1).clamp(0.0, 1.0) - 1.0).powi(3) + 1.0;
+            v.SetOpacity(q * late)?;
+            v.SetOffset(v3(0.0, n as f32 * LINE - self.scroll + 26.0 * (1.0 - q)))?;
+        }
+        Ok(())
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Option<Act> {
+        let (x, y) = (x - M, y - M);
+        if self.closing || !(0.0..W).contains(&x) { return None; }
+        if (4.0..58.0).contains(&y) { return Some(if x > W - X - 60.0 { Act::Flip } else { Act::Back }); }
+        if (LIST..LIST + VIEW).contains(&y) { let n = ((y - LIST + self.scroll) / LINE) as usize; return (n < self.shown.as_ref().map_or(0, |s| s.1.len())).then_some(Act::Row(n)); }
+        ((FOOT..FOOT + 36.0).contains(&y) && (X..W - X).contains(&x)).then_some(Act::Foot)
+    }
+    fn point(&self, a: Option<Act>) {
+        if let Some(Act::Row(n)) = a { let _ = self.light.SetOffset(v3(8.0, n as f32 * LINE - self.scroll + 1.0)); }
+        let _ = self.light.SetOpacity(matches!(a, Some(Act::Row(_))) as u8 as f32);
+        let _ = self.foot.SetOpacity(if a == Some(Act::Foot) { 0.75 } else { 1.0 });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_empty_list_says_why() {
+        let mut s = State { wifi: Some(false), bt: Some(true), ..Default::default() };
+        assert_eq!(lines(Page::Wifi, &s, None).1, "Wi-Fi đang tắt");
+        s.wifi = Some(true);
+        assert_eq!(lines(Page::Wifi, &s, None).1, "Đang tìm mạng…");
+        s.nets = Some(vec![Net { name: "Nhà".into(), bars: 3, locked: true, on: false, profile: "Nhà".into() }]);
+        assert_eq!(lines(Page::Wifi, &s, Some("Nhà")).0[0].sub, "Đang kết nối…");
+        assert_eq!(lines(Page::Wifi, &s, None).0[0].sub, "Đã lưu, bấm để kết nối");
+        s.devs = Some(vec![]);
+        assert_eq!(lines(Page::Bt, &s, None).1, "Chưa ghép đôi thiết bị nào");
+    }
     #[test]
     fn buttons_are_where_they_are_drawn() {
         let at = |x: f32, y: f32| hit(x + M, y + M);

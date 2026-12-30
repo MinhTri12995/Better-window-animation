@@ -1,5 +1,5 @@
 //! Radios, brightness, dark mode and the playing song. Some of these calls take long, so a worker makes them.
-use crate::{control::{Song, State}, gfx::Image, sys::{self, pw, wide}};
+use crate::{control::{Song, State}, gfx::Image, net, sys::{self, pw, wide}};
 use windows::{
     core::*, Devices::Radios::*, Media::Control::*,
     Win32::{
@@ -8,8 +8,8 @@ use windows::{
     },
 };
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Ask { Read, Wifi(bool), Bt(bool), Bright(u8), Dark(bool), Prev, Play, Next }
+#[derive(Clone, PartialEq, Debug)]
+pub enum Ask { Nets { look: bool }, Join(String), Devices, Read, Wifi(bool), Bt(bool), Bright(u8), Dark(bool), Prev, Play, Next }
 
 fn radio(k: RadioKind) -> Option<Radio> { Radio::GetRadiosAsync().ok()?.join().ok()?.into_iter().find(|r| r.Kind() == Ok(k)) }
 fn radio_on(k: RadioKind) -> Option<bool> { Some(radio(k)?.State().ok()? == RadioState::On) }
@@ -97,8 +97,12 @@ fn cover(p: &GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option
 
 /// Does what is asked, then reports how things stand. `was` is the last song known.
 pub fn run(a: Ask, was: &Option<Song>) -> (State, Option<Option<Image>>) {
+    let (mut nets, mut refused, mut devs) = (None, false, None);
     match a {
         Ask::Read => {}
+        Ask::Nets { look } => { if look { net::scan(); } nets = net::networks(); refused = nets.is_none(); }
+        Ask::Join(p) => { net::join(&p); }
+        Ask::Devices => devs = Some(net::devices()),
         Ask::Wifi(on) => { set_radio(RadioKind::WiFi, on); }
         Ask::Bt(on) => { set_radio(RadioKind::Bluetooth, on); }
         Ask::Bright(v) => { set_brightness(v); }
@@ -110,6 +114,6 @@ pub fn run(a: Ask, was: &Option<Song>) -> (State, Option<Option<Image>>) {
         },
     }
     let (song, cover) = song(was);
-    let net = sys::wifi().unwrap_or_default();
-    (State { wifi: radio_on(RadioKind::WiFi), bt: radio_on(RadioKind::Bluetooth), net, bright: brightness(), dark: dark(), song }, cover)
+    let name = sys::wifi().unwrap_or_default();
+    (State { wifi: radio_on(RadioKind::WiFi), bt: radio_on(RadioKind::Bluetooth), net: name, bright: brightness(), dark: dark(), song, nets, refused, devs }, cover)
 }

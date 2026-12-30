@@ -1,5 +1,5 @@
 # Installs the current release build over the running copy; settings stay.
-$built = Join-Path (Split-Path $PSScriptRoot) 'target\rel\release\lumen.exe'
+$built = Join-Path (Split-Path $PSScriptRoot) 'target\release\lumen.exe'
 $new = "$env:LOCALAPPDATA\Programs\Lumen\lumen.exe"
 Remove-Item Env:LUMEN_DATA -ErrorAction SilentlyContinue
 $p = Start-Process $built -ArgumentList '--install' -PassThru

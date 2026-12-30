@@ -1,12 +1,11 @@
-//! A minimized window flies into its dock icon and back out. One live DWM thumbnail, moved and scaled:
+//! A window that is minimized flies into its dock icon. One live DWM thumbnail, moved and scaled:
 //! cutting it into strips for a curved shape looked closer to macOS but ran at 30 frames a second on an
-//! integrated GPU, this runs at the full rate of the screen.
+//! integrated GPU, this runs at the full rate of the screen. The way back is in `flight.rs`.
 use windows::Win32::{Foundation::*, Graphics::Dwm::*, UI::WindowsAndMessaging::*};
 
 const OUT: f32 = 0.30;
-const BACK: f32 = 0.24;
 
-pub struct Genie { host: HWND, src: HWND, thumb: isize, win: RECT, to: RECT, t: f32, back: bool, shown: bool }
+pub struct Genie { host: HWND, src: HWND, thumb: isize, win: RECT, to: RECT, t: f32, hold: f32 }
 
 fn lerp(a: i32, b: i32, t: f32) -> i32 { (a as f32 + (b - a) as f32 * t).round() as i32 }
 
@@ -21,10 +20,11 @@ pub fn pose(win: &RECT, to: &RECT, p: f32) -> (RECT, u8) {
 }
 
 impl Genie {
-    pub fn start(host: HWND, src: HWND, win: RECT, to: RECT, back: bool) -> Option<Genie> {
+    /// With `hold` the picture first lies still over the window until `go`.
+    pub fn start(host: HWND, src: HWND, win: RECT, to: RECT, hold: bool) -> Option<Genie> {
         if win.right - win.left < 40 || win.bottom - win.top < 40 { return None; }
         let thumb = unsafe { DwmRegisterThumbnail(host, src).ok()? };
-        let g = Genie { host, src, thumb, win, to, t: 0.0, back, shown: false };
+        let g = Genie { host, src, thumb, win, to, t: 0.0, hold: if hold { 0.9 } else { 0.0 } };
         let z = unsafe { DwmQueryThumbnailSourceSize(thumb).ok()? };
         if z.cx < 40 || z.cy < 40 { return None; }
         g.place();
@@ -32,8 +32,7 @@ impl Genie {
         Some(g)
     }
     fn place(&self) {
-        let t = self.t.min(1.0);
-        let (r, a) = pose(&self.win, &self.to, if self.back { (1.0 - t) * (1.0 - t) } else { t });
+        let (r, a) = pose(&self.win, &self.to, self.t.min(1.0));
         let d = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
             rcDestination: r, opacity: a, fVisible: true.into(), ..Default::default()
@@ -42,23 +41,18 @@ impl Genie {
     }
     /// True while running.
     pub fn step(&mut self, dt: f32) -> bool {
-        self.t += dt / if self.back { BACK } else { OUT };
+        // waits over the still visible window, so that nothing blinks when the window goes
+        if self.hold > 0.0 { self.hold -= dt; return self.hold > 0.0; }
+        self.t += dt / OUT;
         self.place();
-        // The real window is asked for early, so it is ready to use when the picture arrives.
-        if self.back && !self.shown && self.t >= 0.7 { self.shown = true; unsafe { let _ = ShowWindowAsync(self.src, SW_RESTORE); let _ = SetForegroundWindow(self.src); } }
-        self.t < if self.back { 1.15 } else { 1.0 }
+        self.t < 1.0
     }
+    pub fn go(&mut self) { self.hold = 0.0; }
     pub fn source(&self) -> HWND { self.src }
 }
 
 impl Drop for Genie {
-    fn drop(&mut self) {
-        unsafe {
-            if self.back && !self.shown { let _ = ShowWindowAsync(self.src, SW_RESTORE); }
-            let _ = ShowWindow(self.host, SW_HIDE);
-            let _ = DwmUnregisterThumbnail(self.thumb);
-        }
-    }
+    fn drop(&mut self) { unsafe { let _ = ShowWindow(self.host, SW_HIDE); let _ = DwmUnregisterThumbnail(self.thumb); } }
 }
 
 #[cfg(test)]
