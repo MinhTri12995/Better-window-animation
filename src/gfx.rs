@@ -16,6 +16,7 @@ pub const ACCENT: Rgba = [0.36, 0.68, 1.0, 1.0];
 pub const fn white(a: f32) -> Rgba { [1.0, 1.0, 1.0, a] }
 pub const fn black(a: f32) -> Rgba { [0.0, 0.0, 0.0, a] }
 
+#[derive(Debug)]
 pub struct Image { pub w: u32, pub h: u32, pub px: Vec<u8> }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -172,6 +173,16 @@ impl Cv<'_> {
         D2D1_ROUNDED_RECT { rect: D2D_RECT_F { left: x, top: y, right: x + w, bottom: y + h }, radiusX: r, radiusY: r }
     }
     pub fn fill(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Rgba) { unsafe { self.dc.FillRoundedRectangle(&Self::rr(x, y, w, h, r), &self.br(c)) } }
+    /// From one corner to the opposite one.
+    pub fn grad(&self, x: f32, y: f32, w: f32, h: f32, r: f32, k: &[Rgba]) {
+        unsafe {
+            let n = (k.len().max(2) - 1) as f32;
+            let s: Vec<D2D1_GRADIENT_STOP> = k.iter().enumerate().map(|(i, c)| D2D1_GRADIENT_STOP { position: i as f32 / n, color: col(*c) }).collect();
+            let Ok(s) = self.dc.cast::<ID2D1RenderTarget>().and_then(|t| t.CreateGradientStopCollection(&s, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)) else { return };
+            let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(x, y), endPoint: v2(x + w, y + h) };
+            if let Ok(b) = self.dc.CreateLinearGradientBrush(&p, None, &s) { self.dc.FillRoundedRectangle(&Self::rr(x, y, w, h, r), &b); }
+        }
+    }
     pub fn stroke(&self, x: f32, y: f32, w: f32, h: f32, r: f32, t: f32, c: Rgba) { unsafe { self.dc.DrawRoundedRectangle(&Self::rr(x, y, w, h, r), &self.br(c), t, None) } }
     pub fn text(&self, t: &str, x: f32, y: f32, w: f32, h: f32, size: f32, weight: i32, al: Align, c: Rgba) { self.run(t, x, y, w, h, size, weight, false, al, c) }
     pub fn glyph(&self, t: &str, x: f32, y: f32, w: f32, h: f32, size: f32, c: Rgba) { self.run(t, x, y, w, h, size, 400, true, Align::Center, c) }

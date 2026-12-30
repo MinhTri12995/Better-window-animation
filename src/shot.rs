@@ -71,19 +71,22 @@ pub fn drawn(now: &[[u8; 3]], was: &[[u8; 3]]) -> bool {
 }
 
 fn pack(f: &IWICImagingFactory, i: &Image) -> Option<Vec<u8>> {
+    let b = unsafe { f.CreateBitmapFromMemory(i.w, i.h, &GUID_WICPixelFormat32bppBGR, i.w * 4, &i.px).ok()? };
+    encode(f, &b.into(), i.w, i.h, &GUID_ContainerFormatJpeg)
+}
+pub fn encode(f: &IWICImagingFactory, b: &IWICBitmapSource, w: u32, h: u32, kind: &windows::core::GUID) -> Option<Vec<u8>> {
     unsafe {
-        let b = f.CreateBitmapFromMemory(i.w, i.h, &GUID_WICPixelFormat32bppBGR, i.w * 4, &i.px).ok()?;
         let s = CreateStreamOnHGlobal(HGLOBAL::default(), true).ok()?;
-        let e = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null()).ok()?;
+        let e = f.CreateEncoder(kind, std::ptr::null()).ok()?;
         e.Initialize(&s, WICBitmapEncoderNoCache).ok()?;
         let mut fr = None;
         e.CreateNewFrame(&mut fr, std::ptr::null_mut()).ok()?;
         let fr = fr?;
         fr.Initialize(None).ok()?;
-        fr.SetSize(i.w, i.h).ok()?;
+        fr.SetSize(w, h).ok()?;
         let mut pf = GUID_WICPixelFormat24bppBGR;
         fr.SetPixelFormat(&mut pf).ok()?;
-        fr.WriteSource(&b, std::ptr::null()).ok()?;
+        fr.WriteSource(b, std::ptr::null()).ok()?;
         fr.Commit().ok()?;
         e.Commit().ok()?;
         let mut st = STATSTG::default();
@@ -95,13 +98,18 @@ fn pack(f: &IWICImagingFactory, i: &Image) -> Option<Vec<u8>> {
         (n as usize == v.len()).then_some(v)
     }
 }
-fn unpack(f: &IWICImagingFactory, d: &[u8]) -> Option<Image> {
+pub fn unpack(f: &IWICImagingFactory, d: &[u8]) -> Option<Image> {
     unsafe {
         let s = f.CreateStream().ok()?;
         s.InitializeFromMemory(d).ok()?;
         let i = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        pixels(f, &i.into())
+    }
+}
+pub fn pixels(f: &IWICImagingFactory, i: &IWICBitmapSource) -> Option<Image> {
+    unsafe {
         let v = f.CreateFormatConverter().ok()?;
-        v.Initialize(&i, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+        v.Initialize(i, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
         let (mut w, mut h) = (0, 0);
         v.GetSize(&mut w, &mut h).ok()?;
         let mut px = vec![0u8; (w * h * 4) as usize];

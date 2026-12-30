@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
-mod bar; mod calendar; mod card; mod config; mod control; mod device; mod dock; mod flight; mod genie; mod gfx; mod install; mod motion; mod net; mod pad; mod panel; mod ram; mod shot; mod startup; mod sys;
+mod bar; mod calendar; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod flight; mod genie; mod gfx; mod install; mod motion; mod net; mod pad; mod panel; mod ram; mod shot; mod startup; mod sys;
 
 use bar::{Bar, Hit};
 use config::Config;
@@ -48,7 +48,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         // test runs name a window of their own to minimize or restore, so no real click is ever needed
         TEST_TOGGLE if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_TIMER
-        | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION => push(Ev::Msg(h, m, w.0, l.0)),
+        | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_CLIPBOARDUPDATE | clip::OPEN => push(Ev::Msg(h, m, w.0, l.0)),
         _ if m == CREATED.get() && m != 0 => push(Ev::Msg(h, m, 0, 0)),
         _ => {}
     }
@@ -77,12 +77,12 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Device(control::State, Option<Option<Image>>) }
+enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Device(control::State, Option<Option<Image>>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
-enum Pop { Control(control::Control), Cal(calendar::Cal) }
-impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) => &mut c.card, Pop::Cal(c) => &mut c.card } } }
+enum Pop { Control(control::Control), Cal(calendar::Cal), Clips(clips::Clips) }
+impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) => &mut c.card, Pop::Cal(c) => &mut c.card, Pop::Clips(c) => &mut c.card } } }
 
 /// Radios, brightness and music. Starts with the first use and sleeps whenever the control center is closed.
 fn devices(rx: Receiver<device::Ask>, out: Out) {
@@ -124,6 +124,7 @@ struct Lumen {
     dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>)>,
     /// The picture of the hidden window the cursor is over, ready to fly.
     pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
+    clips: Vec<clip::Clip>, clip_tx: Sender<clip::Ask>, back: HWND,
     apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
     imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
     dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
@@ -151,7 +152,7 @@ impl Lumen {
             let w = sw as f32 / s;
             let stage = flight::Stage::new(&g, fly_h)?;
             let (shots, shot_rx) = channel();
-            std::thread::spawn(move || shot::run(shot_rx));
+            sys::spawn("shots", move || shot::run(shot_rx));
             let dock = Dock::new(&g, dock_view, w, &cfg)?;
             let bar = Bar::new(&g, bar_h, w)?;
             let (tx, res) = channel();
@@ -160,10 +161,16 @@ impl Lumen {
             let ((urgent, rx1), (req, rx2)) = (channel(), channel());
             for (rx, slow) in [(rx1, false), (rx2, true)] {
                 let o = out.clone();
-                std::thread::spawn(move || { if slow { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); } worker(rx, o, slow) });
+                sys::spawn(if slow { "slow" } else { "fast" }, move || { if slow { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); } worker(rx, o, slow) });
             }
+            let (clip_tx, clip_rx) = channel();
+            let (o, owner) = (out.clone(), main.0 as isize);
+            sys::spawn("clips", move || clip::run(owner, clip_rx, |g| o.send(Res::Clip(g))));
+            let _ = clip_tx.send(clip::Ask::Load);
+            let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(main);
+            clip::listen(main);
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(),
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -247,6 +254,7 @@ impl Lumen {
     fn check_full(&mut self, h: HWND) {
         let f = sys::is_fullscreen(h, self.sw, self.sh);
         if f != self.full { self.full = f; self.layer(); }
+        clip::KEY.store(self.cfg.win_v && !self.full, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn refresh(&mut self) {
@@ -344,7 +352,7 @@ impl Lumen {
         let front = sys::proc_path(sys::pid_of(self.front)).map(|p| sys::file_name(&p)).unwrap_or_default();
         let j = ram::Job { front, used: self.used.clone(), keep: self.cfg.ram_keep.clone(), auto, deep, only };
         let out = self.out.clone();
-        std::thread::spawn(move || {
+        sys::spawn("job", move || {
             let (was, _, _, start) = sys::memory();
             let refused = j.deep && !sys::run_as_admin("--deep-clean");
             let gain = || (sys::memory().3 as i64 - start as i64).max(0);
@@ -367,7 +375,7 @@ impl Lumen {
         // without the Start menu list store apps would be missing
         if self.list.is_empty() { return; }
         let (out, apps, mut u) = (self.out.clone(), self.list.clone(), self.usage.clone());
-        std::thread::spawn(move || {
+        sys::spawn("job", move || {
             unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
             let mut l = startup::list(&apps, &u);
             let off = if lean { startup::lean(&mut l, &mut u) } else { vec![] };
@@ -407,7 +415,7 @@ impl Lumen {
         self.draw_panel();
     }
 
-    fn ask_top(&self) { let out = self.out.clone(); std::thread::spawn(move || out.send(Res::Top(ram::top(5)))); }
+    fn ask_top(&self) { let out = self.out.clone(); sys::spawn("top", move || out.send(Res::Top(ram::top(5)))); }
 
     fn results(&mut self) {
         while let Ok(r) = self.res.try_recv() {
@@ -432,6 +440,11 @@ impl Lumen {
                 Res::App(h, pid, a) => { self.apps.learn(h, pid, a); self.dirty.get_or_insert_with(Instant::now); if self.front.0 as isize == h { self.front_name(); } }
                 Res::Drawn(h) => if let Some(f) = self.flight.as_mut().filter(|f| f.src.0 as isize == h) { f.drawn(); },
                 Res::Slow(n) => { self.bar.info.net = n; self.vol = sys::endpoint(); self.bar.draw(&self.g); }
+                Res::Clip(g) => match g {
+                    clip::Got::All(v) => { let new = std::mem::replace(&mut self.clips, v); for c in new.into_iter().rev() { clip::add(&mut self.clips, c); } self.clips_changed(false); }
+                    clip::Got::New(c) => { clip::add(&mut self.clips, c); self.clips_changed(true); }
+                    clip::Got::Ready(ok) => if ok && !self.back.is_invalid() { let h = std::mem::take(&mut self.back); sys::to_front(h); clip::paste_into(h); },
+                },
                 Res::Device(s, cover) => {
                     if let Some(im) = cover { self.cover = im.map(Rc::new); }
                     if let Some(Pop::Control(c)) = &mut self.pop {
@@ -552,10 +565,62 @@ impl Lumen {
 
     // ---- control center and calendar ----
 
+    fn clips_changed(&mut self, save: bool) {
+        if save { let _ = self.clip_tx.send(clip::Ask::Save(self.clips.clone())); }
+        if let Some(Pop::Clips(c)) = &mut self.pop { c.refresh(&self.clips, false); }
+    }
+    /// Under its button in the menu bar, or beside the cursor when Win+V asked for it.
+    fn toggle_clips(&mut self, near: bool) {
+        if let Some(mut p) = self.pop.take() {
+            if matches!(p, Pop::Clips(_)) && !p.card().closing { p.card().closing = true; self.pop = Some(p); return; }
+            let h = p.card().h;
+            drop(p);
+            unsafe { let _ = DestroyWindow(h); }
+        }
+        let Some((h, mut x)) = self.card_window(w!("Lumen clipboard"), clips::H, Hit::Clip) else { return };
+        if near {
+            let (s, mut c) = (self.g.s, POINT::default());
+            unsafe { let _ = GetCursorPos(&mut c); }
+            let (w, hh) = ((card::W + 2.0 * card::M) * s, (clips::H + 2.0 * card::M) * s);
+            let left = (c.x as f32 - w / 2.0).clamp(0.0, self.sw as f32 - w);
+            let top = (c.y as f32 + 4.0 * s).clamp(bar::H * s, self.sh as f32 - hh);
+            x = ((c.x as f32 - left) / s).clamp(0.0, w / s);
+            unsafe { let _ = SetWindowPos(h, None, left as i32, top as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+        }
+        self.back = self.front;
+        let Ok(c) = clips::Clips::new(&self.g, h, x, &self.clips) else { unsafe { let _ = DestroyWindow(h); } return };
+        self.pop = Some(Pop::Clips(c));
+        self.show_card(h);
+        if near { sys::to_front(h); }
+    }
+    fn clip_act(&mut self, a: clips::Act) {
+        let Some(Pop::Clips(c)) = &mut self.pop else { return };
+        use clips::Act::*;
+        match a {
+            Tab(n) => c.tab(n, &self.clips),
+            Clear => {
+                if !self.clips.iter().any(|c| !c.pinned) { return; }
+                if !c.sure { (c.sure, c.dirty) = (true, true); return; }
+                self.clips.retain(|c| c.pinned);
+                self.clips_changed(true);
+            }
+            Row(n) => if let Some(k) = c.id(n).and_then(|i| self.clips.iter().position(|k| k.id == i)) {
+                let mut k = self.clips[k].clone();
+                k.at = clip::now();
+                c.card.closing = true;
+                let _ = self.clip_tx.send(clip::Ask::Put(k.clone()));
+                clip::add(&mut self.clips, k);
+                let _ = self.clip_tx.send(clip::Ask::Save(self.clips.clone()));
+            },
+            Pin(n) => if let Some(i) = c.id(n) { if let Some(k) = self.clips.iter_mut().find(|k| k.id == i) { k.pinned ^= true; } self.clips_changed(true); },
+            Drop(n) => if let Some(i) = c.id(n) { self.clips.retain(|k| k.id != i); self.clips_changed(true); },
+        }
+    }
+
     fn toggle_pop(&mut self, under: Hit) {
         let cal = under == Hit::Clock;
         if let Some(mut p) = self.pop.take() {
-            if matches!(p, Pop::Cal(_)) == cal { p.card().closing = true; self.pop = Some(p); return; }
+            if matches!(p, Pop::Cal(_)) == cal && !matches!(p, Pop::Clips(_)) { p.card().closing = true; self.pop = Some(p); return; }
             let h = p.card().h;
             drop(p);
             unsafe { let _ = DestroyWindow(h); }
@@ -572,7 +637,7 @@ impl Lumen {
     fn ask_device(&mut self, a: device::Ask) {
         if !matches!(self.pop, Some(Pop::Control(_))) { return; }
         let out = self.out.clone();
-        let _ = self.dev.get_or_insert_with(|| { let (tx, rx) = channel(); std::thread::spawn(move || devices(rx, out)); tx }).send(a);
+        let _ = self.dev.get_or_insert_with(|| { let (tx, rx) = channel(); sys::spawn("devices", move || devices(rx, out)); tx }).send(a);
     }
 
     /// Hands the open card what the bar knows already.
@@ -584,7 +649,7 @@ impl Lumen {
                 if (c.vol, c.bat, c.left) != new && c.drag.is_none() { (c.vol, c.bat, c.left) = new; c.dirty = true; }
             }
             Some(Pop::Cal(c)) => c.tick(sys::time(), sys::today()),
-            None => {}
+            _ => {}
         }
     }
 
@@ -682,6 +747,28 @@ impl Lumen {
                     WM_KEYDOWN if w == VK_LEFT.0 as usize => c.act(calendar::Act::Back),
                     WM_KEYDOWN if w == VK_RIGHT.0 as usize => c.act(calendar::Act::Forward),
                     WM_LBUTTONUP => match hit { Some(calendar::Act::Notices) => { c.card.closing = true; sys::chord(&[VK_LWIN, VK_N]); } Some(a) => c.act(a), None => {} },
+                    _ => {}
+                }
+            }
+            Some(Pop::Clips(c)) => {
+                let hit = c.hit(x, y);
+                let n = c.sel;
+                match m {
+                    WM_MOUSEMOVE => c.point(hit),
+                    WM_MOUSELEAVE => c.point(None),
+                    WM_MOUSEWHEEL => c.wheel((w >> 16) as u16 as i16 as f32 / 120.0),
+                    WM_LBUTTONUP => if let Some(a) = hit { self.clip_act(a); },
+                    WM_CHAR => {
+                        match char::from_u32(w as u32) { Some('\u{8}') => { c.query.pop(); } Some(k) if !k.is_control() => c.query.push(k), _ => return }
+                        c.refresh(&self.clips, true);
+                    }
+                    WM_KEYDOWN => match VIRTUAL_KEY(w as u16) {
+                        VK_UP => c.arrow(-1), VK_DOWN => c.arrow(1), VK_PRIOR => c.arrow(-5), VK_NEXT => c.arrow(5),
+                        VK_TAB => c.turn(&self.clips),
+                        VK_RETURN => self.clip_act(clips::Act::Row(n)),
+                        VK_DELETE => self.clip_act(clips::Act::Drop(n)),
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
@@ -903,7 +990,7 @@ impl Lumen {
     fn settings_menu(&self) -> Vec<(usize, String, bool)> {
         let c = &self.cfg;
         vec![(20, "Phóng to icon khi rê chuột".into(), c.magnify), (21, "Hiệu ứng bay vào dock khi thu nhỏ".into(), c.genie), (22, "Tự ẩn dock".into(), c.autohide),
-            (23, format!("Tự động dọn RAM khi trên {}%", c.ram_threshold), c.ram_auto), (24, "Chạy cùng Windows".into(), sys::autostart()), (0, String::new(), false),
+            (23, format!("Tự động dọn RAM khi trên {}%", c.ram_threshold), c.ram_auto), (24, "Chạy cùng Windows".into(), sys::autostart()), (28, "Win+V mở clipboard của Lumen".into(), c.win_v), (0, String::new(), false),
             (25, "Hiện taskbar Windows tạm thời".into(), false), (26, "Mở file cài đặt".into(), false), (27, "Thoát Lumen".into(), false)]
     }
 
@@ -917,6 +1004,7 @@ impl Lumen {
             25 => return self.show_tray(),
             26 => return sys::open("notepad.exe", &format!("\"{}\"", config::dir().join("config.txt").display())),
             27 => { self.quit = Some(false); return; }
+            28 => { self.cfg.win_v ^= true; clip::KEY.store(self.cfg.win_v, std::sync::atomic::Ordering::Relaxed); }
             _ => return,
         }
         self.cfg.save();
@@ -973,6 +1061,7 @@ impl Lumen {
             Hit::Tray => self.show_tray(),
             Hit::Ram => self.toggle_panel(),
             Hit::Cpu => sys::open("taskmgr.exe", ""),
+            Hit::Clip => self.toggle_clips(false),
             Hit::Quick | Hit::Volume | Hit::Clock => self.toggle_pop(h),
         }
     }
@@ -1014,6 +1103,8 @@ impl Lumen {
                     match m {
                         WM_TIMER => self.second(),
                         WM_CLOSE => self.quit = Some(false),
+                        WM_CLIPBOARDUPDATE => { let _ = self.clip_tx.send(clip::Ask::Grab); }
+                        clip::OPEN => self.toggle_clips(true),
                         TEST_TOGGLE => {
                             let t = HWND(w as _);
                             mark(if l == 1 { "hover" } else { "toggle" });
@@ -1062,9 +1153,10 @@ impl Lumen {
                     self.dock.wake();
                 } else if h == self.bar_h {
                     match m {
-                        WM_MOUSEMOVE => self.bar.over = self.bar.hit(x),
-                        WM_MOUSELEAVE => self.bar.over = None,
-                        WM_LBUTTONUP => if let Some(k) = self.bar.hit(x) { self.bar_click(k) },
+                        WM_MOUSEMOVE => { self.bar.over = self.bar.hit(x); self.bar.press(w & 1 == 1); }
+                        WM_MOUSELEAVE => { self.bar.over = None; self.bar.press(false); }
+                        WM_LBUTTONDOWN => self.bar.press(true),
+                        WM_LBUTTONUP => { self.bar.press(false); if let Some(k) = self.bar.hit(x) { self.bar_click(k) } }
                         WM_RBUTTONUP => self.logo_menu(),
                         WM_MOUSEWHEEL => {
                             let up = (w >> 16) as u16 as i16 > 0;
@@ -1146,7 +1238,7 @@ impl Lumen {
         if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.card.h; self.panel = None; unsafe { let _ = DestroyWindow(h); } } } }
         if let Some(p) = &mut self.pop {
             let h = p.card().h;
-            match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt) } { Some(m) => moving |= m, None => { self.pop = None; unsafe { let _ = DestroyWindow(h); } } }
+            match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt), Pop::Clips(c) => c.step(&self.g, dt, &self.clips) } { Some(m) => moving |= m, None => { self.pop = None; unsafe { let _ = DestroyWindow(h); } } }
         }
         if let Some(p) = &mut self.pad { match p.step(dt) { Some(m) => moving |= m, None => {
             let h = p.h;

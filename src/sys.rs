@@ -182,6 +182,19 @@ pub fn activate(h: HWND) {
     }
 }
 
+/// A thread with a name, so that tools can tell which one is busy.
+pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) { let _ = std::thread::Builder::new().name(name.into()).spawn(f); }
+
+/// Takes the keyboard also when Windows would rather leave it where it is.
+pub fn to_front(h: HWND) {
+    unsafe {
+        let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), None));
+        let tie = other != 0 && other != me && AttachThreadInput(me, other, true).as_bool();
+        let _ = SetForegroundWindow(h);
+        if tie { let _ = AttachThreadInput(me, other, false); }
+    }
+}
+
 pub fn open(target: &str, args: &str) {
     let (t, a) = (wide(target), wide(args));
     unsafe { ShellExecuteW(None, w!("open"), pw(&t), if args.is_empty() { PCWSTR::null() } else { pw(&a) }, None, SW_SHOWNORMAL); }

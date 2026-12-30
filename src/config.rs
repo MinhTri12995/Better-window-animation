@@ -16,6 +16,8 @@ pub struct Config {
     pub ram_keep: Vec<String>,
     /// Turn off the start with Windows of apps nobody opens.
     pub lean: bool,
+    /// Win+V opens the clipboard card instead of the panel of Windows.
+    pub win_v: bool,
     pub icon: f32,
     pub zoom: f32,
     pub pins: Option<Vec<Pin>>,
@@ -24,7 +26,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config { magnify: true, genie: true, autohide: true, ram_auto: true, ram_threshold: 88,
-                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, icon: 40.0, zoom: 1.6, pins: None }
+                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, icon: 40.0, zoom: 1.6, pins: None }
     }
 }
 
@@ -51,6 +53,7 @@ impl Config {
                 "ram_cooldown_s" => if let Ok(n) = v.parse::<u64>() { c.ram_cooldown_s = n.max(30) },
                 "ram_keep" => if !v.is_empty() { c.ram_keep.push(v.to_lowercase()) },
                 "lean" => c.lean = b,
+                "win_v" => c.win_v = b,
                 "icon" => if let Ok(n) = v.parse::<f32>() { c.icon = n.clamp(24.0, 72.0) },
                 "zoom" => if let Ok(n) = v.parse::<f32>() { c.zoom = n.clamp(1.0, 2.2) },
                 "pins" => { c.pins.get_or_insert_with(Vec::new); }
@@ -68,8 +71,8 @@ impl Config {
 
     pub fn to_text(&self) -> String {
         let mut s = format!(
-            "# Lumen\nmagnify = {}\ngenie = {}\nautohide = {}\nram_auto = {}\nram_threshold = {}\nram_cooldown_s = {}\nlean = {}\nicon = {}\nzoom = {}\n",
-            self.magnify, self.genie, self.autohide, self.ram_auto, self.ram_threshold, self.ram_cooldown_s, self.lean, self.icon, self.zoom);
+            "# Lumen\nmagnify = {}\ngenie = {}\nautohide = {}\nram_auto = {}\nram_threshold = {}\nram_cooldown_s = {}\nlean = {}\nwin_v = {}\nicon = {}\nzoom = {}\n",
+            self.magnify, self.genie, self.autohide, self.ram_auto, self.ram_threshold, self.ram_cooldown_s, self.lean, self.win_v, self.icon, self.zoom);
         for k in &self.ram_keep { s += &format!("ram_keep = {k}\n"); }
         if let Some(pins) = &self.pins {
             s += "pins = set\n";
