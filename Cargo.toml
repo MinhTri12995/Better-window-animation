@@ -46,5 +46,6 @@ lto = false
 too_many_arguments = "allow"
 # several short steps on one line
 suspicious_else_formatting = "allow"
+possible_missing_else = "allow"
 # the fold in clip.rs must not stop early
 unnecessary_fold = "allow"

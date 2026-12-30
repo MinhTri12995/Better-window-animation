@@ -18,22 +18,22 @@ pub struct Menu { pub card: Card, pub from: For, pub items: Vec<Item>, over: Opt
 /// Restarting and shutting down ask once more, on the button itself.
 fn asks(id: usize) -> bool { matches!(id, 45 | 46) }
 
-/// The menu behind the moon, and how high it is.
-pub fn home() -> (Vec<Item>, f32, f32) {
+/// The menu behind the moon, and how high it is. `focus` is the line for quiet time.
+pub fn home(focus: &str) -> (Vec<Item>, f32, f32) {
     let mut l = vec![];
     let w = (HOME - 24.0 - 16.0) / 3.0;
     for (n, (id, glyph, text, k)) in [(41, "\u{E9D9}", tr("Tác vụ", "Tasks"), [0.24, 0.55, 1.0, 1.0]), (47, "\u{EA8F}", tr("Báo thức", "Alarms"), [0.95, 0.36, 0.34, 1.0]), (48, "\u{F0E3}", "Clipboard", [0.95, 0.60, 0.18, 1.0])].into_iter().enumerate() {
         l.push(Item { id, look: Look::Tile(k), glyph, text: text.into(), at: [12.0 + n as f32 * (w + 8.0), 12.0, w, 80.0] });
     }
-    for (n, (id, glyph, text, k)) in [(29, "\u{E713}", tr("Cài đặt Lumen", "Lumen settings"), [0.52, 0.42, 0.98, 1.0]), (40, "\u{E770}", tr("Cài đặt Windows", "Windows settings"), [0.18, 0.60, 0.86, 1.0]), (25, "\u{E70E}", tr("Khay của Windows", "Windows tray"), [0.45, 0.47, 0.52, 1.0])].into_iter().enumerate() {
+    for (n, (id, glyph, text, k)) in [(49, "\u{E708}", focus, [0.36, 0.38, 0.86, 1.0]), (29, "\u{E713}", tr("Cài đặt Lumen", "Lumen settings"), [0.52, 0.42, 0.98, 1.0]), (40, "\u{E770}", tr("Cài đặt Windows", "Windows settings"), [0.18, 0.60, 0.86, 1.0]), (25, "\u{E70E}", tr("Khay của Windows", "Windows tray"), [0.45, 0.47, 0.52, 1.0])].into_iter().enumerate() {
         l.push(Item { id, look: Look::Line(k), glyph, text: text.into(), at: [8.0, 102.0 + n as f32 * 40.0, HOME - 16.0, 38.0] });
     }
-    l.push(Item { id: 0, look: Look::Rule, glyph: "", text: String::new(), at: [20.0, 229.0, HOME - 40.0, 1.0] });
+    l.push(Item { id: 0, look: Look::Rule, glyph: "", text: String::new(), at: [20.0, 269.0, HOME - 40.0, 1.0] });
     let w = (HOME - 16.0) / 4.0;
     for (n, (id, glyph, text)) in [(43, "\u{E72E}", tr("Khoá", "Lock")), (44, "\u{E708}", tr("Ngủ", "Sleep")), (45, "\u{E72C}", tr("Khởi động lại", "Restart")), (46, "\u{E7E8}", tr("Tắt máy", "Shut down"))].into_iter().enumerate() {
-        l.push(Item { id, look: Look::Round, glyph, text: text.into(), at: [8.0 + n as f32 * w, 238.0, w, 72.0] });
+        l.push(Item { id, look: Look::Round, glyph, text: text.into(), at: [8.0 + n as f32 * w, 278.0, w, 72.0] });
     }
-    (l, HOME, 318.0)
+    (l, HOME, 358.0)
 }
 
 /// A plain list from (number, text, ticked); number 0 draws a line.
@@ -138,7 +138,7 @@ mod tests {
     use super::*;
     #[test]
     fn nothing_in_the_moon_menu_overlaps_or_sticks_out() {
-        let (l, w, h) = home();
+        let (l, w, h) = home("Focus");
         for (n, a) in l.iter().enumerate() {
             assert!(a.at[0] >= 0.0 && a.at[0] + a.at[2] <= w && a.at[1] + a.at[3] <= h, "{a:?}");
             for b in &l[n + 1..] {

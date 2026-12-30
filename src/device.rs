@@ -57,12 +57,14 @@ fn set_dark(on: bool) {
 
 fn session() -> Option<GlobalSystemMediaTransportControlsSession> { GlobalSystemMediaTransportControlsSessionManager::RequestAsync().ok()?.join().ok()?.GetCurrentSession().ok() }
 
+pub fn playing(s: &GlobalSystemMediaTransportControlsSession) -> bool { s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|p| p == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing) }
+
 /// The song, and its cover if the song is another one than `was`.
-fn song(was: &Option<Song>) -> (Option<Song>, Option<Option<Image>>) {
+pub fn song(from: Option<GlobalSystemMediaTransportControlsSession>, was: &Option<Song>) -> (Option<Song>, Option<Option<Image>>) {
     let get = || {
-        let s = session()?;
+        let s = from?;
         let p = s.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-        let playing = s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+        let playing = playing(&s);
         let n = Song { title: p.Title().ok()?.to_string_lossy(), artist: p.Artist().unwrap_or_default().to_string_lossy(), playing };
         if n.title.is_empty() { return None; }
         let same = was.as_ref().is_some_and(|w| w.title == n.title && w.artist == n.artist);
@@ -113,7 +115,7 @@ pub fn run(a: Ask, was: &Option<Song>) -> (State, Option<Option<Image>>) {
             std::thread::sleep(std::time::Duration::from_millis(250));
         },
     }
-    let (song, cover) = song(was);
+    let (song, cover) = song(session(), was);
     let name = sys::wifi().unwrap_or_default();
     (State { wifi: radio_on(RadioKind::WiFi), bt: radio_on(RadioKind::Bluetooth), net: name, bright: brightness(), dark: dark(), song, nets, refused, devs }, cover)
 }

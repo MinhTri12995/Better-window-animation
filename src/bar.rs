@@ -10,7 +10,8 @@ pub enum Hit { Logo, Tray, Clip, Bell, Ram, Cpu, Quick, Volume, Clock }
 
 #[derive(Clone, PartialEq, Default)]
 pub struct Info { pub app: String, pub title: String, pub ram: u8, pub ram_gb: String, pub cpu: u8, pub net: u8, pub vol: Option<u8>, pub bat: Option<(u8, bool)>, pub clock: String, pub cleaning: bool, /// What rings next, or an empty text.
-    pub bell: String, pub show: u8 }
+    pub bell: String, pub show: u8, /// Half of what the island takes in the middle.
+    pub mid: u16 }
 
 pub struct Bar { _t: DesktopWindowTarget, body: ContainerVisual, sf: CompositionDrawingSurface, w: f32, pub hits: Vec<(f32, f32, Hit)>, shown: Option<(Info, Option<Hit>)>, pub info: Info, pub over: Option<Hit>, y: f32, pub hidden: bool, mark: Mark }
 
@@ -131,7 +132,7 @@ impl Bar {
             c.fill(0.0, H - 0.8, self.w, 0.8, 0.0, white(0.07));
             let aw = g.measure(&i.app, 13.0, 700).min(260.0);
             c.text(&i.app, 46.0, 0.0, aw + 2.0, H - 1.0, 13.0, 700, Align::Left, white(0.97));
-            if on(Show::Title) { c.text(&i.title, 46.0 + aw + 12.0, 0.0, (end - aw - 90.0).clamp(0.0, 520.0), H - 1.0, 12.5, 400, Align::Left, white(0.62)); }
+            if on(Show::Title) { c.text(&i.title, 46.0 + aw + 12.0, 0.0, ((if i.mid > 0 { end.min(self.w / 2.0 - i.mid as f32 + 32.0) } else { end }) - aw - 90.0).clamp(0.0, 520.0), H - 1.0, 12.5, 400, Align::Left, white(0.62)); }
             for (h, gl, t, x, w, gw) in &at {
                 if over == Some(*h) { c.fill(*x + 1.0, 3.0, w - 2.0, H - 6.0, 6.0, white(0.14)); }
                 let hot = matches!(h, Hit::Ram) && i.ram >= 85 || matches!(h, Hit::Cpu) && i.cpu >= 90;

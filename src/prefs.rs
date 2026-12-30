@@ -20,9 +20,10 @@ const COUNT: usize = 7;
 pub const RINGS: [&str; 5] = ["Alarm01", "Alarm02", "Alarm03", "Alarm05", "Alarm08"];
 pub const KEEPS: [u32; 4] = [50, 100, 200, 400];
 pub const SNOOZE: [u32; 4] = [5, 10, 15, 30];
+pub const FOCUS: [u32; 4] = [15, 30, 45, 60];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Start, Lang, Tray, File, Reset, Quit }
+pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Island, Focus, Start, Lang, Tray, File, Reset, Quit }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ctl { Switch(bool), Slide { v: f32, lo: f32, hi: f32, step: f32, show: String }, Pick(usize, Vec<String>), Button(&'static str) }
 pub struct Row { pub key: Key, pub name: &'static str, pub about: String, pub ctl: Ctl }
@@ -41,6 +42,7 @@ pub fn rows(page: usize, c: &Config, start: bool) -> Vec<Row> {
         1 => vec![bar(Show::Title, tr("Tên cửa sổ", "Window title"), tr("Chữ mờ cạnh tên app", "The dim text beside the app name")), bar(Show::Cpu, "CPU", tr("Bấm vào để mở trình quản lý tác vụ", "Click it for the task manager")), bar(Show::Ram, "RAM", tr("Bấm vào để xem và dọn", "Click it to look and clean")),
             bar(Show::Gb, tr("Số GB cạnh phần trăm RAM", "Gigabytes beside the RAM percentage"), tr("Tắt cho gọn hơn", "Turn off for a tidier bar")), bar(Show::Clip, tr("Nút clipboard", "Clipboard button"), tr("Win+V vẫn mở được khi tắt", "Win+V works without it")), bar(Show::Bell, tr("Nút báo thức", "Alarm button"), tr("Hiện cả giờ sắp reo và đếm ngược", "Shows the next alarm and running timer")), bar(Show::Pct, tr("Phần trăm pin", "Battery percentage"), tr("Tắt thì chỉ còn hình cục pin", "Off leaves just the battery icon"))],
         2 => vec![r(Key::Genie, tr("Bay vào dock khi thu nhỏ", "Fly into the dock when minimized"), tr("Và bay ra khi mở lại", "And back out when restored"), Ctl::Switch(c.genie)),
+            r(Key::Island, "Dynamic Island", tr("Hiện ở giữa thanh menu khi có nhạc", "In the middle of the menu bar while music plays"), Ctl::Switch(c.island)),
             r(Key::Pace, tr("Nhịp chuyển động", "Pace"), tr("Áp dụng cho mọi hiệu ứng của Lumen", "For everything that moves in Lumen"), pick(Some(c.pace as usize), &[tr("Êm", "Calm"), tr("Vừa", "Normal"), tr("Nhanh", "Quick")]))],
         3 => vec![r(Key::Auto, tr("Tự dọn RAM", "Clean memory automatically"), tr("Bỏ qua app đang mở và app đang chạy việc", "Skips the app in front and busy ones"), Ctl::Switch(c.ram_auto)),
             r(Key::Limit, tr("Dọn khi RAM vượt", "Clean when memory is above"), tr("Thấp quá thì dọn nhiều mà chẳng lợi", "Too low means more work for no gain"), slide(c.ram_threshold as f32, 50.0, 95.0, 5.0, format!("{}%", c.ram_threshold))),
@@ -51,6 +53,7 @@ pub fn rows(page: usize, c: &Config, start: bool) -> Vec<Row> {
             r(Key::Keep, tr("Số mục giữ lại", "Items to keep"), tr("Mục đã ghim không tính", "Pinned ones do not count"), pick(KEEPS.iter().position(|k| *k == c.clip_keep), &["50", "100", "200", "400"])),
             r(Key::Wipe, tr("Xoá lịch sử", "Clear history"), tr("Mục đã ghim vẫn còn", "Pinned items stay"), Ctl::Button(tr("Xoá", "Clear")))],
         5 => vec![r(Key::Sound, tr("Âm thanh", "Sound"), tr("Tắt thì chỉ hiện thông báo", "Off shows the banner only"), Ctl::Switch(c.sound)), r(Key::Ring, tr("Chuông báo thức", "Alarm sound"), tr("Bấm để nghe thử", "Click to listen"), pick(Some(c.ring as usize), &["1", "2", "3", "4", "5"])),
+            r(Key::Focus, tr("Tập trung trong", "Focus for"), tr("Phút, Windows không hiện thông báo", "Minutes without notifications of Windows"), pick(FOCUS.iter().position(|k| *k == c.focus), &["15", "30", "45", "60"])),
             r(Key::Snooze, tr("Nhắc lại sau", "Snooze for"), tr("Phút, khi bấm Nhắc lại", "Minutes, when you press Snooze"), pick(SNOOZE.iter().position(|k| *k == c.snooze), &["5", "10", "15", "30"])), r(Key::Bells, tr("Báo thức của bạn", "Your alarms"), tr("Thêm, sửa, tắt bớt", "Add, change, turn off"), Ctl::Button(tr("Mở", "Open")))],
         _ => vec![r(Key::Start, tr("Chạy cùng Windows", "Start with Windows"), tr("Lumen tự mở khi bật máy", "Lumen opens when the PC starts"), Ctl::Switch(start)),
             r(Key::Lang, tr("Ngôn ngữ", "Language"), tr("Đổi ngay, không cần mở lại", "Changes at once"), pick(Some(match c.lang.as_str() { "vi" => 0, "en" => 1, _ => crate::lang::en() as usize }), &["Việt", "English"])), // vi
@@ -67,6 +70,7 @@ pub fn set(c: &mut Config, k: Key, v: f32) -> bool {
         Key::Bar(m) => if b { c.bar |= m } else { c.bar &= !m },
         Key::Genie => c.genie = b, Key::Pace => c.pace = v as u8, Key::Auto => c.ram_auto = b, Key::Limit => c.ram_threshold = v as u32, Key::Pause => c.ram_cooldown_s = v as u64 * 60, Key::Lean => c.lean = b,
         Key::Forget => c.ram_keep.clear(), Key::WinV => c.win_v = b, Key::Pics => c.clip_pics = b, Key::Keep => c.clip_keep = KEEPS[(v as usize).min(3)],
+        Key::Island => c.island = b, Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
         Key::Sound => c.sound = b, Key::Ring => c.ring = v as u8, Key::Snooze => c.snooze = SNOOZE[(v as usize).min(3)],
         Key::Lang => c.lang = if b { "en" } else { "vi" }.into(),
         Key::Reset => *c = Config { lang: c.lang.clone(), pins: c.pins.clone(), ..Config::default() },
