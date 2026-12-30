@@ -4,6 +4,11 @@ use std::{fs, path::PathBuf};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pin { pub name: String, pub launch: String, pub key: String }
 
+/// What the menu bar shows, one bit each.
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub enum Show { Cpu = 1, Ram = 2, Gb = 4, Clip = 8, Bell = 16, Title = 32, Pct = 64 }
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub magnify: bool,
@@ -18,6 +23,16 @@ pub struct Config {
     pub lean: bool,
     /// Win+V opens the clipboard card instead of the panel of Windows.
     pub win_v: bool,
+    pub clip_keep: u32,
+    pub clip_pics: bool,
+    /// How long the dock waits before it hides.
+    pub hide_ms: u32,
+    pub bar: u8,
+    /// 0 calm, 1 as designed, 2 quick.
+    pub pace: u8,
+    pub sound: bool,
+    pub ring: u8,
+    pub snooze: u32,
     pub icon: f32,
     pub zoom: f32,
     pub pins: Option<Vec<Pin>>,
@@ -26,7 +41,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config { magnify: true, genie: true, autohide: true, ram_auto: true, ram_threshold: 88,
-                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, icon: 40.0, zoom: 1.6, pins: None }
+                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, sound: true, ring: 0, snooze: 5, icon: 40.0, zoom: 1.6, pins: None }
     }
 }
 
@@ -54,6 +69,14 @@ impl Config {
                 "ram_keep" => if !v.is_empty() { c.ram_keep.push(v.to_lowercase()) },
                 "lean" => c.lean = b,
                 "win_v" => c.win_v = b,
+                "clip_keep" => if let Ok(n) = v.parse::<u32>() { c.clip_keep = n.clamp(10, 1000) },
+                "clip_pics" => c.clip_pics = b,
+                "hide_ms" => if let Ok(n) = v.parse::<u32>() { c.hide_ms = n.clamp(100, 5000) },
+                "bar" => if let Ok(n) = v.parse::<u8>() { c.bar = n & 127 },
+                "pace" => if let Ok(n) = v.parse::<u8>() { c.pace = n.min(2) },
+                "sound" => c.sound = b,
+                "ring" => if let Ok(n) = v.parse::<u8>() { c.ring = n.min(4) },
+                "snooze" => if let Ok(n) = v.parse::<u32>() { c.snooze = n.clamp(1, 120) },
                 "icon" => if let Ok(n) = v.parse::<f32>() { c.icon = n.clamp(24.0, 72.0) },
                 "zoom" => if let Ok(n) = v.parse::<f32>() { c.zoom = n.clamp(1.0, 2.2) },
                 "pins" => { c.pins.get_or_insert_with(Vec::new); }
@@ -73,6 +96,7 @@ impl Config {
         let mut s = format!(
             "# Lumen\nmagnify = {}\ngenie = {}\nautohide = {}\nram_auto = {}\nram_threshold = {}\nram_cooldown_s = {}\nlean = {}\nwin_v = {}\nicon = {}\nzoom = {}\n",
             self.magnify, self.genie, self.autohide, self.ram_auto, self.ram_threshold, self.ram_cooldown_s, self.lean, self.win_v, self.icon, self.zoom);
+        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nsound = {}\nring = {}\nsnooze = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.sound, self.ring, self.snooze);
         for k in &self.ram_keep { s += &format!("ram_keep = {k}\n"); }
         if let Some(pins) = &self.pins {
             s += "pins = set\n";
@@ -81,6 +105,7 @@ impl Config {
         s
     }
 
+    pub fn shows(&self, s: Show) -> bool { self.bar & s as u8 != 0 }
     pub fn load() -> Config { fs::read_to_string(dir().join("config.txt")).map(|t| Config::parse(&t)).unwrap_or_default() }
 
     pub fn save(&self) {

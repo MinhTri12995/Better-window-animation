@@ -1,14 +1,15 @@
 //! The thin menu bar on top.
-use crate::{gfx::*, motion::Spring};
+use crate::{config::Show, gfx::*, motion::Spring};
 use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::HWND};
 
 pub const H: f32 = 28.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Hit { Logo, Tray, Clip, Ram, Cpu, Quick, Volume, Clock }
+pub enum Hit { Logo, Tray, Clip, Bell, Ram, Cpu, Quick, Volume, Clock }
 
 #[derive(Clone, PartialEq, Default)]
-pub struct Info { pub app: String, pub title: String, pub ram: u8, pub ram_gb: String, pub cpu: u8, pub net: u8, pub vol: Option<u8>, pub bat: Option<(u8, bool)>, pub clock: String, pub cleaning: bool }
+pub struct Info { pub app: String, pub title: String, pub ram: u8, pub ram_gb: String, pub cpu: u8, pub net: u8, pub vol: Option<u8>, pub bat: Option<(u8, bool)>, pub clock: String, pub cleaning: bool, /// What rings next, or an empty text.
+    pub bell: String, pub show: u8 }
 
 pub struct Bar { _t: DesktopWindowTarget, body: ContainerVisual, sf: CompositionDrawingSurface, w: f32, pub hits: Vec<(f32, f32, Hit)>, shown: Option<(Info, Option<Hit>)>, pub info: Info, pub over: Option<Hit>, y: f32, pub hidden: bool, mark: Mark }
 
@@ -99,16 +100,18 @@ impl Bar {
         let now = (self.info.clone(), self.over);
         if self.shown.as_ref() == Some(&now) { return; }
         let i = &self.info;
+        let on = |s: Show| i.show & s as u8 != 0;
         let mut hits = vec![(0.0, 44.0, Hit::Logo)];
         // right side, from the edge inwards: (what, glyph, text)
         let net = ["\u{F384}", "\u{E839}", "\u{E701}"][i.net.min(2) as usize];
         let mut parts: Vec<(Hit, String, String)> = vec![(Hit::Clock, String::new(), i.clock.clone())];
-        if let Some((p, c)) = i.bat { parts.push((Hit::Quick, battery_glyph(p, c).into(), format!("{p}%"))); }
+        if let Some((p, c)) = i.bat { parts.push((Hit::Quick, battery_glyph(p, c).into(), if on(Show::Pct) { format!("{p}%") } else { String::new() })); }
         parts.push((Hit::Quick, net.into(), String::new()));
         if let Some(v) = i.vol { parts.push((Hit::Volume, match v { 0 => "\u{E74F}", 1..=33 => "\u{E993}", 34..=66 => "\u{E994}", _ => "\u{E995}" }.into(), String::new())); }
-        parts.push((Hit::Cpu, "\u{EEA1}".into(), format!("{}%", i.cpu)));
-        parts.push((Hit::Ram, "\u{E950}".into(), if i.cleaning { "Đang dọn…".into() } else { format!("{}%  {}", i.ram, i.ram_gb) }));
-        parts.push((Hit::Clip, "\u{F0E3}".into(), String::new()));
+        if on(Show::Cpu) { parts.push((Hit::Cpu, "\u{EEA1}".into(), format!("{}%", i.cpu))); }
+        if on(Show::Ram) { parts.push((Hit::Ram, "\u{E950}".into(), if i.cleaning { "Đang dọn…".into() } else if on(Show::Gb) { format!("{}%  {}", i.ram, i.ram_gb) } else { format!("{}%", i.ram) })); }
+        if on(Show::Clip) { parts.push((Hit::Clip, "\u{F0E3}".into(), String::new())); }
+        if on(Show::Bell) { parts.push((Hit::Bell, "\u{EA8F}".into(), i.bell.clone())); }
         parts.push((Hit::Tray, "\u{E70E}".into(), String::new()));
         let mut x = self.w - 6.0;
         let mut at = vec![];
@@ -127,7 +130,7 @@ impl Bar {
             c.fill(0.0, H - 0.8, self.w, 0.8, 0.0, white(0.07));
             let aw = g.measure(&i.app, 13.0, 700).min(260.0);
             c.text(&i.app, 46.0, 0.0, aw + 2.0, H - 1.0, 13.0, 700, Align::Left, white(0.97));
-            c.text(&i.title, 46.0 + aw + 12.0, 0.0, (end - aw - 90.0).clamp(0.0, 520.0), H - 1.0, 12.5, 400, Align::Left, white(0.62));
+            if on(Show::Title) { c.text(&i.title, 46.0 + aw + 12.0, 0.0, (end - aw - 90.0).clamp(0.0, 520.0), H - 1.0, 12.5, 400, Align::Left, white(0.62)); }
             for (h, gl, t, x, w, gw) in &at {
                 if over == Some(*h) { c.fill(*x + 1.0, 3.0, w - 2.0, H - 6.0, 6.0, white(0.14)); }
                 let hot = matches!(h, Hit::Ram) && i.ram >= 85 || matches!(h, Hit::Cpu) && i.cpu >= 90;

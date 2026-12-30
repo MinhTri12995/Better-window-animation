@@ -8,6 +8,8 @@ impl Spring {
     /// `w` sets the pace (about 6 / w seconds to arrive), `z` below 1 the overshoot.
     pub const fn new(x: f32, w: f32, z: f32) -> Spring { Spring { x, v: 0.0, w, z } }
     /// True while it moves.
+    /// A push, in units a second.
+    pub fn kick(&mut self, v: f32) { self.v += v; }
     pub fn step(&mut self, to: f32, dt: f32) -> bool {
         if self.x == to && self.v == 0.0 { return false; }
         let (a, d) = (self.z * self.w, self.x - to);

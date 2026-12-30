@@ -10,16 +10,17 @@ pub struct Card { pub h: HWND, _t: DesktopWindowTarget, pub body: ContainerVisua
 
 impl Card {
     /// `x` is where it grows from: the button that opened it, seen from the card's left edge.
-    pub fn new(g: &Gfx, h: HWND, height: f32, x: f32) -> Result<Card> {
+    pub fn new(g: &Gfx, h: HWND, height: f32, x: f32) -> Result<Card> { Card::sized(g, h, W, height, x) }
+    pub fn sized(g: &Gfx, h: HWND, w: f32, height: f32, x: f32) -> Result<Card> {
         let (t, root) = g.target(h)?;
         let body = g.comp.CreateContainerVisual()?;
-        let (glass, _) = g.glass(W, height, 18.0)?;
+        let (glass, _) = g.glass(w, height, 18.0)?;
         glass.SetOffset(v3(M, M))?;
         let frame = g.frame(18.0, M, [0.07, 0.07, 0.10, 0.80])?;
-        frame.SetSize(v2(W + 2.0 * M, height + 2.0 * M))?;
-        let sf = g.surface(W, height, 1.0, |_| {})?;
+        frame.SetSize(v2(w + 2.0 * M, height + 2.0 * M))?;
+        let sf = g.surface(w, height, 1.0, |_| {})?;
         let v = g.comp.CreateSpriteVisual()?;
-        v.SetSize(v2(W, height))?;
+        v.SetSize(v2(w, height))?;
         v.SetOffset(v3(M, M))?;
         v.SetBrush(&g.comp.CreateSurfaceBrushWithSurface(&sf)?)?;
         for x in [&glass, &frame, &v] { body.Children()?.InsertAtTop(x)?; }

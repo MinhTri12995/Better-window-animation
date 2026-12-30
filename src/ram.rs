@@ -17,31 +17,90 @@ const SMALL: u64 = 8 << 20;
 const RECENT: Duration = Duration::from_secs(1200);
 const SAMPLE: Duration = Duration::from_millis(1000);
 
-pub struct Proc { pub pid: u32, pub name: String, pub path: String, pub ws: u64, pub private: u64, cpu: u64 }
+pub struct Proc { pub pid: u32, pub name: String, pub ws: u64, pub private: u64, cpu: u64, born: i64 }
 
 fn open(pid: u32, a: PROCESS_ACCESS_RIGHTS) -> Option<HANDLE> { unsafe { OpenProcess(a, false, pid).ok() } }
 
-fn cpu_time(h: HANDLE) -> u64 {
-    let (mut a, mut b, mut k, mut u) = Default::default();
-    unsafe { let _ = GetProcessTimes(h, &mut a, &mut b, &mut k, &mut u); }
-    let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
-    n(k) + n(u)
+/// Every process from one single question to Windows, instead of opening some three hundred of them one by one.
+/// It also tells about those that may not be opened.
+pub fn processes() -> Vec<Proc> {
+    use windows::{core::*, Win32::System::LibraryLoader::*};
+    thread_local! { static BUF: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(vec![]) }; }
+    let Some(f) = (unsafe { GetModuleHandleW(w!("ntdll.dll")).ok().and_then(|m| GetProcAddress(m, s!("NtQuerySystemInformation"))) }) else { return vec![] };
+    let f: extern "system" fn(i32, *mut u64, u32, *mut u32) -> i32 = unsafe { std::mem::transmute(f) };
+    BUF.with_borrow_mut(|b| {
+        let mut need = 0;
+        for _ in 0..6 {
+            if b.is_empty() { b.resize(64 << 10, 0); }
+            // SystemProcessInformation
+            let r = f(5, b.as_mut_ptr(), b.len() as u32 * 8, &mut need);
+            if r >= 0 { let p = read(b); if b.len() > 256 << 10 { *b = vec![]; } return p; }
+            b.resize(need as usize / 8 + (8 << 10), 0);
+        }
+        vec![]
+    })
 }
 
-pub fn processes() -> Vec<Proc> {
-    let mut ids = vec![0u32; 4096];
-    let mut n = 0;
-    unsafe { if EnumProcesses(ids.as_mut_ptr(), 4 * ids.len() as u32, &mut n).is_err() { return vec![]; } }
-    ids[..n as usize / 4].iter().filter(|&&p| p > 4).filter_map(|&pid| {
-        let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
-        let mut m = PROCESS_MEMORY_COUNTERS_EX2 { cb: size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32, ..Default::default() };
-        let ok = unsafe { GetProcessMemoryInfo(h, &mut m as *mut _ as _, m.cb).is_ok() };
-        let cpu = cpu_time(h);
-        unsafe { let _ = CloseHandle(h); }
-        if !ok { return None; }
-        let path = sys::proc_path(pid)?;
-        Some(Proc { pid, name: sys::file_name(&path), path, ws: m.WorkingSetSize as u64, private: m.PrivateWorkingSetSize as u64, cpu })
-    }).collect()
+/// The fields stand at fixed places in the 64-bit layout of SYSTEM_PROCESS_INFORMATION.
+fn read(b: &[u64]) -> Vec<Proc> {
+    let (mut v, mut at) = (vec![], 0usize);
+    let base = b.as_ptr() as *const u8;
+    let len = b.len() * 8;
+    while at + 256 <= len {
+        let q = |o: usize| unsafe { (base.add(at + o) as *const u64).read_unaligned() };
+        let pid = q(80) as u32;
+        let (n, p) = ((q(56) & 0xffff) as usize / 2, q(64) as *const u16);
+        let inside = (p as usize) >= base as usize && p as usize + n * 2 <= base as usize + len;
+        if pid > 4 && n > 0 && inside {
+            let name = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) }).to_lowercase();
+            v.push(Proc { pid, name, ws: q(144), private: q(8), cpu: q(40) + q(48), born: q(32) as i64 });
+        }
+        let next = q(0) as u32 as usize;
+        if next == 0 { break; }
+        at += next;
+    }
+    v
+}
+
+/// Where a process was started from. Asking takes a while, so the answer is kept for as long as it runs; empty if Windows does not tell.
+fn path_of(p: &Proc) -> String {
+    static KNOWN: std::sync::Mutex<Vec<((u32, i64), String)>> = std::sync::Mutex::new(vec![]);
+    let Ok(mut k) = KNOWN.lock() else { return String::new() };
+    if let Some(x) = k.iter().find(|x| x.0 == (p.pid, p.born)) { return x.1.clone(); }
+    let s = sys::proc_path(p.pid).unwrap_or_default();
+    if k.len() > 400 { k.drain(..200); }
+    k.push(((p.pid, p.born), s.clone()));
+    s
+}
+
+/// One program with all its processes. `cpu` is in percent of the whole processor.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Task { pub exe: String, pub title: String, pub path: String, pub bytes: u64, pub cpu: f32, pub count: u32, pub open: bool, pub may_end: bool }
+
+/// Measures between two looks, so the first one shows no processor use.
+#[derive(Default)]
+pub struct Meter { last: HashMap<(u32, i64), u64>, at: Option<Instant>, names: HashMap<String, String> }
+impl Meter {
+    pub fn read(&mut self) -> Vec<Task> {
+        let all = processes();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
+        let gone = self.at.replace(Instant::now()).map_or(0.0, |t| t.elapsed().as_secs_f32());
+        let shown: Vec<String> = sys::app_windows().into_iter().filter_map(|h| sys::proc_path(sys::pid_of(h))).map(|p| sys::file_name(&p)).collect();
+        let mut m: HashMap<&str, Task> = HashMap::new();
+        for p in &all {
+            let t = m.entry(&p.name).or_insert_with(|| Task { exe: p.name.clone(), title: String::new(), path: path_of(p), bytes: 0, cpu: 0.0, count: 0, open: shown.contains(&p.name), may_end: false });
+            if let (Some(l), true) = (self.last.get(&(p.pid, p.born)), gone > 0.05) { t.cpu += p.cpu.saturating_sub(*l) as f32 / 1e5 / gone / cores; }
+            t.bytes += p.private;
+            t.count += 1;
+        }
+        self.last = all.iter().map(|p| ((p.pid, p.born), p.cpu)).collect();
+        let mut v: Vec<Task> = m.into_values().collect();
+        for t in &mut v {
+            t.may_end = may_end(&t.exe, &t.path);
+            t.title = if t.path.is_empty() { t.exe.trim_end_matches(".exe").to_string() } else { self.names.entry(t.path.clone()).or_insert_with(|| sys::app_from_exe(&t.path).name).clone() };
+        }
+        v
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -50,22 +109,25 @@ pub struct Use { pub exe: String, pub path: String, pub title: String, pub bytes
 /// Memory per program, largest first. Counts what belongs to the program alone, as Task Manager does;
 /// adding up whole working sets would count shared pages once per process.
 pub fn top(n: usize) -> Vec<Use> {
-    let mut m: HashMap<String, Use> = HashMap::new();
-    for p in processes() { m.entry(p.name.clone()).or_insert_with(|| Use { exe: p.name, path: p.path, title: String::new(), bytes: 0, hidden: false }).bytes += p.private; }
-    let mut v: Vec<_> = m.into_values().collect();
-    v.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    let mut m: HashMap<String, (u64, Proc)> = HashMap::new();
+    for p in processes() { let b = p.private; m.entry(p.name.clone()).or_insert_with(|| (0, p)).0 += b; }
+    let mut v: Vec<_> = m.into_iter().collect();
+    v.sort_by(|a, b| b.1.0.cmp(&a.1.0));
     v.truncate(n);
     let shown: Vec<String> = sys::app_windows().into_iter().filter_map(|h| sys::proc_path(sys::pid_of(h))).map(|p| sys::file_name(&p)).collect();
-    for u in &mut v { u.title = sys::app_from_exe(&u.path).name; u.hidden = !shown.contains(&u.exe) && may_end(&u.exe, &u.path); }
-    v
+    v.into_iter().map(|(exe, (bytes, p))| {
+        let path = path_of(&p);
+        let title = if path.is_empty() { exe.trim_end_matches(".exe").to_string() } else { sys::app_from_exe(&path).name };
+        Use { title, bytes, hidden: !shown.contains(&exe) && may_end(&exe, &path), path, exe }
+    }).collect()
 }
 
 /// Windows, drivers' services and this app are never ended.
-pub fn may_end(name: &str, path: &str) -> bool { !KEEP.contains(&name) && !path.to_lowercase().starts_with(&(std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into()).to_lowercase() + "\\")) }
+pub fn may_end(name: &str, path: &str) -> bool { !path.is_empty() && !KEEP.contains(&name) && !path.to_lowercase().starts_with(&(std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into()).to_lowercase() + "\\")) }
 
 /// Ends every process of a program at once; the user was asked before. Returns how many could be ended.
 pub fn end(name: &str) -> usize {
-    processes().iter().filter(|p| p.name == name && may_end(&p.name, &p.path)).filter(|p| open(p.pid, PROCESS_TERMINATE).is_some_and(|h| unsafe {
+    processes().iter().filter(|p| p.name == name && may_end(&p.name, &path_of(p))).filter(|p| open(p.pid, PROCESS_TERMINATE).is_some_and(|h| unsafe {
         let ok = TerminateProcess(h, 1).is_ok();
         let _ = CloseHandle(h);
         ok
@@ -180,6 +242,20 @@ mod tests {
         assert!(!may_end("svchost.exe", r"C:\WINDOWS\System32\svchost.exe"));
         assert!(!may_end("lumen.exe", r"C:\x\lumen.exe"));
         assert!(may_end("zalo.exe", r"C:\Users\a\Zalo\Zalo.exe"));
+    }
+    #[test]
+    fn sees_itself_and_its_work() {
+        let me = |v: Vec<Proc>| v.into_iter().find(|p| p.pid == std::process::id()).unwrap();
+        let a = me(processes());
+        assert!(a.ws > 1 << 20 && a.private > 1 << 18 && a.private <= a.ws && path_of(&a).to_lowercase().ends_with(&a.name));
+        let mut m = Meter::default();
+        m.read();
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(300) { std::hint::black_box(t); }
+        let cores = std::thread::available_parallelism().unwrap().get() as f32;
+        let t = m.read().into_iter().find(|t| t.exe == a.name).unwrap();
+        assert!(t.cpu > 40.0 / cores && t.cpu <= 101.0, "{}", t.cpu);
+        assert!(me(processes()).cpu > a.cpu);
     }
     #[test]
     fn useless_runs_get_rarer() {

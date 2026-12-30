@@ -5,7 +5,9 @@ use std::{collections::{hash_map::DefaultHasher, HashSet}, fs, hash::{Hash, Hash
 use windows::{core::*, Win32::{Foundation::*, Graphics::{Gdi::HBITMAP, Imaging::*}, Security::Cryptography::*, System::{Com::*, DataExchange::*, Memory::*, Threading::*}, UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*}}};
 
 /// Copies without a pin that are kept.
-const KEEP: usize = 100;
+/// How many without a pin stay; a setting.
+pub static KEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(100);
+fn keep() -> usize { KEEP.load(std::sync::atomic::Ordering::Relaxed) }
 const PICS: usize = 20;
 /// Longer texts are files, not something to paste again.
 const LONG: usize = 1 << 20;
@@ -54,13 +56,14 @@ pub fn add(all: &mut Vec<Clip>, mut c: Clip) {
     if let Some(n) = all.iter().position(|o| o.body.same(&c.body)) { let o = all.remove(n); c = Clip { at: c.at, ..o }; }
     all.insert(0, c);
     let (mut n, mut p) = (0, 0);
+    let keep = keep();
     all.retain(|c| {
         if c.pinned { return true; }
         let pic = matches!(*c.body, Body::Image { .. });
         p += pic as usize;
         if pic && p > PICS { return false; }
         n += 1;
-        n <= KEEP
+        n <= keep
     });
 }
 
@@ -356,7 +359,7 @@ mod tests {
         v[0].pinned = true;
         for i in 0..150 { add(&mut v, t(i + 10, &format!("n{i}"))); }
         for i in 0..30 { add(&mut v, p(i + 900)); }
-        assert_eq!(v.iter().filter(|c| !c.pinned).count(), KEEP.min(v.len()));
+        assert_eq!(v.iter().filter(|c| !c.pinned).count(), keep().min(v.len()));
         assert_eq!(v.iter().filter(|c| c.body.kind() == Kind::Image).count(), PICS);
         assert!(v.iter().any(|c| c.pinned));
     }

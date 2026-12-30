@@ -1,13 +1,17 @@
 # Lumen
 
-Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 750 KB, không cần cài thêm gì.
+Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 1 MB, không cần cài thêm gì.
 
 ## Có gì bên trong
 
 - **Dock**: phóng to icon theo chuột, kéo thả để sắp xếp, tự ẩn khi làm việc và hiện lại khi đưa chuột xuống đáy màn hình.
 - **Hiệu ứng ẩn và mở lại**: cửa sổ bay vào icon của nó trên dock. Khi mở lại, hình chụp của cửa sổ bay ra ngay và che đến khi app vẽ xong. Hình chỉ nằm trong RAM, không ghi ra ổ đĩa.
 - **Theo Hz của màn hình**: chuyển động cùng tốc độ trên màn hình 60, 120, 144 hay 165 Hz.
-- **Thanh menu**: tên app đang mở, RAM, CPU, âm lượng, mạng, pin, giờ.
+- **Thanh menu**: tên app đang mở, RAM, CPU, clipboard, báo thức, âm lượng, mạng, pin, giờ. Ẩn hiện từng mục tuỳ ý.
+- **Clipboard**: Win+V mở lịch sử chữ, ảnh, liên kết và tệp. Tìm không cần dấu, ghim, bấm để dán. Bỏ qua mật khẩu mà app đánh dấu riêng tư. Lịch sử lưu trên máy có mã hoá.
+- **Tác vụ**: CPU và RAM của từng app, đóng, tắt hẳn hoặc dọn riêng.
+- **Báo thức, nhắc hẹn, đếm ngược**: gõ một câu như "mai 9h họp nhóm" hay "20 phút nữa lấy đồ". Máy tắt thì không reo được, Lumen báo lại khi máy mở.
+- **Bảng cài đặt**: bảy trang, đổi gì thấy ngay.
 - **Control Center**: Wi-Fi, Bluetooth, nền tối, nhạc đang phát, độ sáng, âm lượng và pin trong một bảng. Bấm Wi-Fi hoặc Bluetooth, ô nở ra thành danh sách mạng, thiết bị.
 - **Lịch**: bấm vào giờ để xem lịch tháng kèm ngày âm và ngày lễ Việt Nam.
 - **Launchpad**: mọi app trong một lưới, gõ để tìm, không cần dấu ("cai dat" ra "Cài đặt").
@@ -31,7 +35,7 @@ lumen.exe --quit        # thoát, trả lại taskbar của Windows
 lumen.exe --restore     # hiện lại taskbar nếu có sự cố
 ```
 
-Tuỳ chỉnh bằng chuột phải vào nền dock, hoặc sửa `%LOCALAPPDATA%\Lumen\config.txt`.
+Bấm biểu tượng trăng ở góc trái rồi chọn "Cài đặt Lumen…", hoặc sửa `%LOCALAPPDATA%\Lumen\config.txt`.
 
 ## Tự build
 
@@ -50,6 +54,10 @@ cargo build --release
 | `gfx.rs` | vẽ bằng Windows.UI.Composition và Direct2D |
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
 | `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
+| `clip.rs`, `clips.rs` | lịch sử clipboard và bảng của nó |
+| `tasks.rs`, `rows.rs` | trình quản lý tác vụ, danh sách có chuyển động |
+| `alarm.rs`, `bells.rs` | báo thức: hiểu câu gõ vào, hẹn giờ; bảng và thông báo |
+| `prefs.rs` | bảng cài đặt |
 | `device.rs` | Wi-Fi, Bluetooth, độ sáng, nền tối, nhạc |
 | `net.rs` | danh sách mạng Wi-Fi và thiết bị Bluetooth |
 | `genie.rs`, `flight.rs`, `shot.rs` | cửa sổ bay vào dock, bay ra lại, và hình chụp cho lúc bay ra |

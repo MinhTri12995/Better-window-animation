@@ -4,7 +4,7 @@ use windows::{
     core::*, Foundation::Size, Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat},
     UI::Composition::{Desktop::DesktopWindowTarget, *},
     Win32::{
-        Foundation::*, Graphics::{Direct2D::{Common::*, *}, Direct3D::*, Direct3D11::*, DirectWrite::*, Dxgi::{Common::*, IDXGIDevice}},
+        Foundation::*, Graphics::{Direct2D::{Common::*, *}, Direct3D::*, Direct3D11::*, DirectWrite::*, Dxgi::{Common::*, IDXGIDevice, IDXGIDevice3}},
         System::WinRT::Composition::*,
     },
 };
@@ -22,7 +22,7 @@ pub struct Image { pub w: u32, pub h: u32, pub px: Vec<u8> }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Align { Left, Center, Right }
 
-pub struct Gfx {
+pub struct Gfx { d2d: ID2D1Device, d3d: ID3D11Device,
     pub comp: Compositor,
     dev: CompositionGraphicsDevice,
     dw: IDWriteFactory,
@@ -47,9 +47,12 @@ impl Gfx {
             let d2d = D2D1CreateDevice(&d3d.cast::<IDXGIDevice>()?, None)?;
             let comp = Compositor::new()?;
             let dev = comp.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&d2d)?;
-            Ok(Gfx { comp, dev, dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fmts: Default::default(), s })
+            Ok(Gfx { d2d, d3d, comp, dev, dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?, fmts: Default::default(), s })
         }
     }
+
+    /// Hands back what drawing left behind. A card is several megabytes of pictures that nobody looks at once it is closed.
+    pub fn trim(&self) { unsafe { self.d2d.ClearResources(0); if let Ok(d) = self.d3d.cast::<IDXGIDevice3>() { d.Trim(); } } }
 
     pub fn target(&self, h: HWND) -> Result<(DesktopWindowTarget, ContainerVisual)> {
         unsafe {

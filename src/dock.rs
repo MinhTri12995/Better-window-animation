@@ -1,5 +1,5 @@
 //! The dock: icons, magnification, running dots, bounce, name label. Positions are in dips.
-use crate::{config::{Config, Pin}, gfx::*, sys::{self, App}};
+use crate::{config::{Config, Pin}, gfx::*, motion::Spring, sys::{self, App}};
 use std::rc::Rc;
 use windows::{core::*, UI::Composition::{Desktop::DesktopWindowTarget, *}, Win32::Foundation::*};
 
@@ -19,6 +19,8 @@ pub struct Item {
     v: ContainerVisual, icon: SpriteVisual, dot: SpriteVisual,
     pres: f32, gone: bool, shift: f32, bounce: Option<f32>, dot_state: u8, has_icon: bool,
     x: f32, size: f32,
+    /// Gives way under the mouse button and swings back.
+    give: Spring, down: bool,
 }
 
 pub struct Dock {
@@ -27,7 +29,7 @@ pub struct Dock {
     glass: SpriteVisual, clip: RectangleClip, frame: SpriteVisual,
     label: ContainerVisual, label_for: Option<usize>, label_a: f32, label_w: f32,
     pub icon: f32, zoom: f32, w: f32, vh: f32,
-    pub cursor: Option<f32>, cx: f32, hover: f32, off: f32, pub hidden: bool,
+    pub cursor: Option<f32>, cx: f32, hover: f32, off: f32, rise: Spring, pub hidden: bool,
     left: f32, width: f32, pub drag: Option<usize>, busy: bool,
 }
 
@@ -72,7 +74,7 @@ impl Dock {
         let mut d = Dock {
             items: vec![], _t: t, body, strip, glass, clip, frame, label, label_for: None, label_a: 0.0, label_w: 0.0,
             icon: cfg.icon, zoom: cfg.zoom, w: sw_dip, vh: view_height(cfg.icon, cfg.zoom),
-            cursor: None, cx: sw_dip / 2.0, hover: 0.0, off: bh + MARGIN * 2.0, hidden: false, left: 0.0, width: 0.0, drag: None, busy: true,
+            cursor: None, cx: sw_dip / 2.0, hover: 0.0, off: bh + MARGIN * 2.0 + SHADOW, rise: Spring::new(0.0, 19.0, 0.72), hidden: false, left: 0.0, width: 0.0, drag: None, busy: true,
         };
         let sys_app = |n: &str, l: &str, k: &str| App { name: n.into(), launch: l.into(), key: k.into() };
         d.add(g, Kind::Pad, sys_app("Launchpad", "", "lumen:pad"), true, 0)?;
@@ -103,7 +105,7 @@ impl Dock {
         v.Children()?.InsertAtTop(&icon)?;
         v.Children()?.InsertAtTop(&dot)?;
         self.strip.Children()?.InsertAtTop(&v)?;
-        self.items.insert(at, Item { kind, app, pinned, wins: vec![], v, icon, dot, pres: 0.0, gone: false, shift: 0.0, bounce: None, dot_state: 0, has_icon: kind == Kind::Pad || kind == Kind::Sep, x: 0.0, size: i });
+        self.items.insert(at, Item { kind, app, pinned, wins: vec![], v, icon, dot, pres: 0.0, gone: false, shift: 0.0, bounce: None, dot_state: 0, has_icon: kind == Kind::Pad || kind == Kind::Sep, x: 0.0, size: i, give: Spring::new(1.0, 24.0, 0.42), down: false });
         self.busy = true;
         Ok(())
     }
@@ -168,6 +170,11 @@ impl Dock {
     }
     pub fn bounce(&mut self, i: usize) { self.items[i].bounce = Some(0.0); self.busy = true; }
 
+    /// The icon under the held button, if any, gives way.
+    pub fn press(&mut self, i: Option<usize>) { for (n, it) in self.items.iter_mut().enumerate() { let d = Some(n) == i; if it.down != d { it.down = d; self.busy = true; } } }
+    /// A window just fell into its icon, which swallows it.
+    pub fn gulp(&mut self, h: HWND) { if let Some(i) = self.items.iter_mut().find(|i| i.wins.contains(&h)) { i.give.kick(5.0); self.busy = true; } }
+
     pub fn hit(&self, x: f32) -> Option<usize> {
         self.items.iter().position(|i| !i.gone && i.kind != Kind::Sep && x >= i.x - GAP / 2.0 && x < i.x + i.size + GAP / 2.0)
     }
@@ -210,10 +217,12 @@ impl Dock {
         go(&mut self.hover, (over && magnify) as u8 as f32, 14.0, &mut moving);
         if let Some(c) = self.cursor { if self.hover < 0.05 { self.cx = c; } go(&mut self.cx, c, 45.0, &mut moving); }
         let bh = self.icon + 20.0;
-        go(&mut self.off, if self.hidden { bh + MARGIN * 2.0 + SHADOW } else { 0.0 }, 13.0, &mut moving);
+        moving |= self.rise.step(!self.hidden as u8 as f32, dt);
+        self.off = (bh + MARGIN * 2.0 + SHADOW) * (1.0 - self.rise.x);
         for it in self.items.iter_mut() {
             go(&mut it.pres, !it.gone as u8 as f32, 12.0, &mut moving);
             go(&mut it.shift, 0.0, 14.0, &mut moving);
+            moving |= it.give.step(if it.down { 0.84 } else { 1.0 }, dt);
             if let Some(b) = &mut it.bounce {
                 *b += dt;
                 moving = true;
@@ -237,18 +246,22 @@ impl Dock {
         self.frame.SetSize(v2(w + 2.0 * SHADOW, bh + 2.0 * SHADOW))?;
         for (n, (it, (x, size))) in self.items.iter_mut().zip(slots).enumerate() {
             (it.x, it.size) = (x + it.shift, size);
-            let hop = it.bounce.map_or(0.0, |b| ((b % 100.0 % 0.62) / 0.62 * std::f32::consts::PI).sin() * self.icon * 0.55);
+            let up = it.bounce.map_or(0.0, |b| ((b % 100.0 % 0.62) / 0.62 * std::f32::consts::PI).sin());
+            let hop = up * self.icon * 0.55;
+            // flat on the ground, slender in the air
+            let tall = it.give.x * if it.bounce.is_some() { 0.90 + 0.16 * up.min(0.7) / 0.7 } else { 1.0 };
+            let wide = it.give.x * if it.bounce.is_some() { 1.06 - 0.09 * up.min(0.7) / 0.7 } else { 1.0 };
             let lift = if self.drag == Some(n) { 8.0 } else { 0.0 };
             let k = if it.kind == Kind::Sep { 1.0 } else { size / self.icon };
             it.v.SetOffset(v3(it.x, base - LIFT - hop - lift))?;
             it.v.SetOpacity(it.pres)?;
-            it.icon.SetScale(windows_numerics::Vector3 { x: k, y: k, z: 1.0 })?;
-            it.icon.SetOffset(v3(0.0, -self.icon * k))?;
+            it.icon.SetScale(windows_numerics::Vector3 { x: k * wide, y: k * tall, z: 1.0 })?;
+            it.icon.SetOffset(v3(size * (1.0 - wide) / 2.0, -self.icon * k * tall))?;
             let dw = if it.dot_state == 2 { 14.0 } else { 4.0 };
             it.dot.SetOffset(v3((size - dw) / 2.0, 4.0 + hop + lift))?;
         }
         // name label
-        let want = if self.off == 0.0 && over { self.cursor.and_then(|c| self.hit(c)) } else { None };
+        let want = if self.off.abs() < 1.0 && over { self.cursor.and_then(|c| self.hit(c)) } else { None };
         if want != self.label_for && want.is_some() { self.draw_label(g, want.unwrap())?; }
         if let Some(n) = want { let it = &self.items[n]; self.label.SetOffset(v3((it.x + it.size / 2.0 - self.label_w / 2.0).round(), base - LIFT - it.size - 38.0))?; }
         self.label_for = want;

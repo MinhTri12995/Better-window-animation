@@ -1,9 +1,9 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
-mod bar; mod calendar; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod flight; mod genie; mod gfx; mod install; mod motion; mod net; mod pad; mod panel; mod ram; mod shot; mod startup; mod sys;
+mod bar; mod calendar; mod alarm; mod bells; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod flight; mod genie; mod gfx; mod install; mod motion; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
 
 use bar::{Bar, Hit};
-use config::Config;
+use config::{Config, Show};
 use dock::{Dock, Kind};
 use gfx::{Gfx, Image};
 use pad::Pad;
@@ -46,6 +46,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_MOUSEACTIVATE if WINDOW_EX_STYLE(GetWindowLongPtrW(h, GWL_EXSTYLE) as u32).contains(WS_EX_NOACTIVATE) => return LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => { push(Ev::Msg(h, m, w.0, l.0)); return LRESULT(0); }
         // test runs name a window of their own to minimize or restore, so no real click is ever needed
+        TEST_OPEN if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
         TEST_TOGGLE if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_TIMER
         | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_CLIPBOARDUPDATE | clip::OPEN => push(Ev::Msg(h, m, w.0, l.0)),
@@ -70,6 +71,7 @@ fn window(name: PCWSTR, ex: WINDOW_EX_STYLE, x: i32, y: i32, w: i32, h: i32) -> 
     }
 }
 const TEST_TOGGLE: u32 = WM_APP + 9;
+const TEST_OPEN: u32 = WM_APP + 11;
 const TOOL: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOREDIRECTIONBITMAP.0);
 const VIEW: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0 | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0);
 const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
@@ -77,12 +79,12 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Device(control::State, Option<Option<Image>>) }
+enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Tasks(Vec<ram::Task>), Device(control::State, Option<Option<Image>>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
-enum Pop { Control(control::Control), Cal(calendar::Cal), Clips(clips::Clips) }
-impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) => &mut c.card, Pop::Cal(c) => &mut c.card, Pop::Clips(c) => &mut c.card } } }
+enum Pop { Control(control::Control), Cal(calendar::Cal), Clips(clips::Clips), Tasks(Box<tasks::Tasks>), Bells(bells::Bells), Prefs(Box<prefs::Prefs>) }
+impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) => &mut c.card, Pop::Cal(c) => &mut c.card, Pop::Clips(c) => &mut c.card, Pop::Tasks(c) => &mut c.card, Pop::Bells(c) => &mut c.card, Pop::Prefs(c) => &mut c.card } } }
 
 /// Radios, brightness and music. Starts with the first use and sleeps whenever the control center is closed.
 fn devices(rx: Receiver<device::Ask>, out: Out) {
@@ -125,6 +127,7 @@ struct Lumen {
     /// The picture of the hidden window the cursor is over, ready to fly.
     pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
     clips: Vec<clip::Clip>, clip_tx: Sender<clip::Ask>, back: HWND,
+    alarms: Vec<alarm::Item>, banner: Option<bells::Banner>, meter: Option<Sender<()>>,
     apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
     imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
     dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
@@ -170,13 +173,14 @@ impl Lumen {
             let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(main);
             clip::listen(main);
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(),
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, dock, bar, pad: None, panel: None, pop: None, dev: None, cover: None, genie: None, stage, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
                 cleaning: false, last_clean: None, note: ("Chưa dọn lần nào".into(), "Bấm vào một app để dọn, đóng hoặc giữ riêng app đó".into()), waits: 1, usage: startup::Usage::load(), starts: vec![], lean_note: ("App bị tắt vẫn còn trên máy".into(), "Nó chỉ chạy khi bạn mở. Gạt lại là bật như cũ".into()), hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
                 pad_px: pad::icon_px(s),
             };
+            l.apply();
             sys::hide_taskbar();
             l.dock_edges(true);
             l.front_changed();
@@ -286,6 +290,7 @@ impl Lumen {
         i.bat = sys::battery();
         i.clock = sys::clock();
         i.cleaning = self.cleaning;
+        i.show = self.cfg.bar;
         if self.tick % 10 == 0 { let _ = self.urgent.send(Req::Slow); }
         self.read_volume();
         self.bar.draw(&self.g);
@@ -299,6 +304,7 @@ impl Lumen {
     }
 
     fn second(&mut self) {
+        self.ring();
         if self.genie.is_some() || self.flight.is_some() { return; }
         self.tick += 1;
         // many programs draw their own minimize button, which nobody can watch, so pictures are taken ahead of time
@@ -426,6 +432,7 @@ impl Lumen {
                     if let Some(im) = im {
                         if let Some(p) = &mut self.pad { p.set_icon(&self.g, &l, &im); }
                         self.imgs.insert(l, im);
+                        if let Some(Pop::Tasks(c)) = &mut self.pop { c.dirty = true; }
                     }
                     // the first run is done collecting: keep the icons for next time
                     if self.left > 0 { self.left -= 1; if self.left == 0 { sys::save_icons(self.pad_px, &self.list, &self.imgs); } }
@@ -442,9 +449,17 @@ impl Lumen {
                 Res::Slow(n) => { self.bar.info.net = n; self.vol = sys::endpoint(); self.bar.draw(&self.g); }
                 Res::Clip(g) => match g {
                     clip::Got::All(v) => { let new = std::mem::replace(&mut self.clips, v); for c in new.into_iter().rev() { clip::add(&mut self.clips, c); } self.clips_changed(false); }
+                    clip::Got::New(c) if !self.cfg.clip_pics && matches!(*c.body, clip::Body::Image { .. }) => self.clips_changed(true),
                     clip::Got::New(c) => { clip::add(&mut self.clips, c); self.clips_changed(true); }
                     clip::Got::Ready(ok) => if ok && !self.back.is_invalid() { let h = std::mem::take(&mut self.back); sys::to_front(h); clip::paste_into(h); },
                 },
+                Res::Tasks(t) => {
+                    let (cpu, ram) = (self.bar.info.cpu as f32 / 100.0, sys::memory().0);
+                    if let Some(Pop::Tasks(c)) = &mut self.pop {
+                        c.feed(t, cpu, ram);
+                        for l in c.icons() { if !self.imgs.contains_key(&l) && self.asked.insert(format!("top {l}")) { let _ = self.urgent.send(Req::Icon(l, self.pad_px)); } }
+                    }
+                }
                 Res::Device(s, cover) => {
                     if let Some(im) = cover { self.cover = im.map(Rc::new); }
                     if let Some(Pop::Control(c)) = &mut self.pop {
@@ -505,13 +520,10 @@ impl Lumen {
             }
             Act::Close(n) => {
                 let Some(u) = self.panel.as_ref().and_then(|p| p.top.get(n)).cloned() else { return };
-                let w: Vec<HWND> = sys::app_windows().into_iter().filter(|&h| sys::proc_path(sys::pid_of(h)).is_some_and(|p| sys::file_name(&p) == u.exe)).collect();
-                if w.is_empty() {
+                if !ask_close(&u.exe) {
                     if ram::may_end(&u.exe, &u.path) { return self.end_app(u); }
                     self.note = (format!("{} thuộc về Windows", u.title), "Tắt nó có thể làm máy lỗi nên Lumen để yên".into());
                 } else {
-                    // asks politely: the app may still offer to save
-                    for &h in &w { unsafe { let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } }
                     self.note = (format!("Đã yêu cầu đóng {}", u.title), String::new());
                 }
                 self.draw_panel();
@@ -547,9 +559,10 @@ impl Lumen {
     }
 
     /// A window for a card under one of the bar's buttons, and where the card grows from.
-    fn card_window(&self, name: PCWSTR, height: f32, under: Hit) -> Option<(HWND, f32)> {
+    fn card_window(&self, name: PCWSTR, height: f32, under: Hit) -> Option<(HWND, f32)> { self.wide_window(name, card::W, height, under) }
+    fn wide_window(&self, name: PCWSTR, wide: f32, height: f32, under: Hit) -> Option<(HWND, f32)> {
         let s = self.g.s;
-        let (w, h) = (card::W + 2.0 * card::M, height + 2.0 * card::M);
+        let (w, h) = (wide + 2.0 * card::M, height + 2.0 * card::M);
         let at = self.bar.left_of(under);
         let x = (at - 120.0).min(self.sw as f32 / s - w + 4.0);
         Some((window(name, TOOL, (x * s) as i32, ((bar::H - 6.0) * s) as i32, (w * s) as i32, (h * s) as i32).ok()?, (at + 20.0 - x).clamp(0.0, w)))
@@ -565,18 +578,225 @@ impl Lumen {
 
     // ---- control center and calendar ----
 
+    /// Makes room for another card. True when the open one was the one asked for, which then closes.
+    fn leave_pop(&mut self, same: impl Fn(&Pop) -> bool) -> bool {
+        let Some(mut p) = self.pop.take() else { return false };
+        if same(&p) && !p.card().closing { p.card().closing = true; self.pop = Some(p); return true; }
+        let h = p.card().h;
+        self.meter = None;
+        drop(p);
+        unsafe { let _ = DestroyWindow(h); }
+        false
+    }
+
+    // ---- task manager ----
+
+    fn toggle_tasks(&mut self) {
+        if self.leave_pop(|p| matches!(p, Pop::Tasks(_))) { return; }
+        let Some((h, x)) = self.wide_window(w!("Lumen tasks"), tasks::W, tasks::H, if self.cfg.shows(Show::Cpu) { Hit::Cpu } else { Hit::Logo }) else { return };
+        let Ok(c) = tasks::Tasks::new(&self.g, h, x) else { unsafe { let _ = DestroyWindow(h); } return };
+        self.pop = Some(Pop::Tasks(Box::new(c)));
+        // the measuring thread lives as long as the card
+        let ((tx, rx), out) = (channel::<()>(), self.out.clone());
+        sys::spawn("meter", move || { let mut m = ram::Meter::default(); out.send(Res::Tasks(m.read())); std::thread::sleep(Duration::from_millis(350)); out.send(Res::Tasks(m.read())); for _ in rx { out.send(Res::Tasks(m.read())); } });
+        self.meter = Some(tx);
+        self.show_card(h);
+    }
+
+    fn task_act(&mut self, a: tasks::Act) {
+        let Some(Pop::Tasks(c)) = &mut self.pop else { return };
+        let Some(a) = c.act(a) else { return };
+        if a == tasks::Act::Windows { c.card.closing = true; return sys::open("taskmgr.exe", ""); }
+        let Some(t) = c.chosen().cloned() else { return };
+        match a {
+            tasks::Act::Quit if t.open => c.note = { ask_close(&t.exe); format!("Đã yêu cầu {} đóng lại", t.title) },
+            tasks::Act::End if t.may_end => c.note = if ram::end(&t.exe) > 0 { format!("Đã tắt hẳn {}, trả lại {}", t.title, ram::size(t.bytes)) } else { format!("Windows không cho tắt {}", t.title) },
+            tasks::Act::Trim if t.may_end => { c.note = format!("Đang dọn {}, RAM sẽ giảm sau vài giây", t.title); self.clean(false, false, Some(t.exe)); }
+            tasks::Act::Folder if !t.path.is_empty() => { c.card.closing = true; return sys::open("explorer.exe", &format!("/select,\"{}\"", t.path)); }
+            _ => return,
+        }
+        if let Some(Pop::Tasks(c)) = &mut self.pop { (c.sel, c.dirty) = (None, true); }
+        if let Some(m) = &self.meter { let _ = m.send(()); }
+    }
+
+    // ---- alarms ----
+
+    fn toggle_bells(&mut self) {
+        if self.leave_pop(|p| matches!(p, Pop::Bells(_))) { return; }
+        let Some((h, x)) = self.card_window(w!("Lumen alarms"), bells::H, if self.cfg.shows(Show::Bell) { Hit::Bell } else { Hit::Clock }) else { return };
+        let Ok(c) = bells::Bells::new(&self.g, h, x) else { unsafe { let _ = DestroyWindow(h); } return };
+        self.pop = Some(Pop::Bells(c));
+        self.show_card(h);
+    }
+
+    fn alarms_changed(&mut self) {
+        alarm::save(&self.alarms);
+        alarm::wake_at(self.alarms.iter().filter(|a| a.on).map(|a| a.next).min());
+        if let Some(Pop::Bells(c)) = &mut self.pop { c.dirty = true; }
+        self.next_bell();
+    }
+
+    /// Shows in the bar what rings within the next half day; a running timer counts down there.
+    fn next_bell(&mut self) {
+        let now = alarm::now();
+        let t = self.alarms.iter().filter(|a| a.on && a.next - now < alarm::DAY / 2).min_by_key(|a| (a.kind != alarm::Kind::Timer, a.next));
+        let t = t.map_or(String::new(), |a| if a.kind == alarm::Kind::Timer { bells::down(a.next - now) } else { alarm::hm(a.next) });
+        if self.bar.info.bell != t { self.bar.info.bell = t; self.bar.draw(&self.g); }
+    }
+
+    /// Once a second: what is due comes down as a banner.
+    fn ring(&mut self) {
+        if let Some(Pop::Bells(c)) = &mut self.pop { c.dirty = true; }
+        if let Some(b) = &mut self.banner {
+            b.age += 1;
+            // nobody there: be quiet, but leave the note standing
+            if b.age == 120 { alarm::hush(); }
+        }
+        if self.alarms.is_empty() { return; }
+        if self.banner.is_none() {
+            let now = alarm::now();
+            // one at a time; the others wait for their turn
+            if let Some(n) = self.alarms.iter().position(|a| a.on && a.next <= now) {
+                let mut one = vec![self.alarms.remove(n)];
+                let rung = alarm::due(&mut one, now);
+                for a in one { self.alarms.insert(n, a); }
+                for (a, late) in rung { self.show_banner(a, late); }
+                self.alarms_changed();
+            }
+        }
+        self.next_bell();
+    }
+
+    fn show_banner(&mut self, a: alarm::Item, late: i64) {
+        let s = self.g.s;
+        let (w, h) = (((bells::BW + 2.0 * card::M) * s) as i32, ((bells::BH + 2.0 * card::M) * s) as i32);
+        let Ok(hw) = window(w!("Lumen reminder"), TOUCH, self.sw - w, ((bar::H - 4.0) * s) as i32, w, h) else { return };
+        if self.cfg.sound {
+            if late > 120 || a.kind == alarm::Kind::Remind { alarm::sound("Windows Notify Calendar", false); } else { alarm::sound(prefs::RINGS[self.cfg.ring as usize % 5], true); }
+        }
+        match bells::Banner::new(&self.g, hw, a, late, self.cfg.snooze) {
+            Ok(b) => { self.banner = Some(b); unsafe { let _ = ShowWindow(hw, SW_SHOWNA); } }
+            Err(_) => unsafe { let _ = DestroyWindow(hw); }
+        }
+    }
+
+    fn answer(&mut self, again: bool) {
+        let Some(b) = &mut self.banner else { return };
+        if b.closing { return; }
+        b.closing = true;
+        alarm::hush();
+        if again {
+            let mut a = b.item.clone();
+            (a.id, a.next, a.days, a.on) = (self.alarms.iter().map(|a| a.id).max().unwrap_or(0) + 1, alarm::now() + self.cfg.snooze as i64 * 60, 0, true);
+            a.span = self.cfg.snooze as i64 * 60;
+            self.alarms.push(a);
+        }
+        self.alarms_changed();
+    }
+
+    fn bell_act(&mut self, a: bells::Act) {
+        use bells::Act::*;
+        let now = alarm::now();
+        let Some(Pop::Bells(c)) = &mut self.pop else { return };
+        c.dirty = true;
+        let new = match a {
+            Add => match alarm::parse(&c.input, now) { Some(i) => { c.input.clear(); Some(i) } None => return c.refuse() },
+            Quick(s) => Some(alarm::Item { id: 0, kind: alarm::Kind::Timer, next: now + s, days: 0, on: true, span: s, text: String::new() }),
+            _ => None,
+        };
+        if let Some(mut i) = new { i.id = self.alarms.iter().map(|a| a.id).max().unwrap_or(0) + 1; self.alarms.push(i); return self.alarms_changed(); }
+        let (Row(n) | Switch(n) | Drop(n) | Day(n, _) | Move(n, _)) = a else { return };
+        let Some(id) = c.id(n) else { return };
+        let Some(k) = self.alarms.iter().position(|a| a.id == id) else { return };
+        let i = &mut self.alarms[k];
+        let sec = i.next % alarm::DAY;
+        match a {
+            Row(n) => return c.toggle(n),
+            Switch(_) if i.kind == alarm::Kind::Timer => { self.alarms.remove(k); }
+            Switch(_) => { i.on ^= true; if i.on && i.next <= now { i.next = alarm::next_after(now, sec, i.days); } }
+            Drop(_) => { self.alarms.remove(k); }
+            Day(_, d) => { i.days ^= 1 << d.min(6); i.next = alarm::next_after(now, sec, i.days); i.on = true; }
+            Move(_, m) => { let t = (sec + m * 60).rem_euclid(alarm::DAY) / 60 * 60; i.next = if i.days == 0 && i.next / alarm::DAY > now / alarm::DAY { i.next / alarm::DAY * alarm::DAY + t } else { alarm::next_after(now, t, i.days) }; i.on = true; }
+            _ => {}
+        }
+        self.alarms_changed();
+    }
+
+    // ---- settings ----
+
+    fn open_prefs(&mut self, page: usize) {
+        if self.leave_pop(|p| matches!(p, Pop::Prefs(_))) { return; }
+        let Some((h, _)) = self.wide_window(w!("Lumen settings"), prefs::W, prefs::H, Hit::Logo) else { return };
+        let s = self.g.s;
+        unsafe { let _ = SetWindowPos(h, None, (self.sw - ((prefs::W + 2.0 * card::M) * s) as i32) / 2, (self.sh - ((prefs::H + 2.0 * card::M) * s) as i32) / 2, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); }
+        let Ok(c) = prefs::Prefs::new(&self.g, h, page, sys::autostart()) else { unsafe { let _ = DestroyWindow(h); } return };
+        self.pop = Some(Pop::Prefs(Box::new(c)));
+        self.show_card(h);
+    }
+
+    /// Hands the settings to the parts that keep a copy of their own.
+    fn apply(&mut self) {
+        clip::KEEP.store(self.cfg.clip_keep as usize, std::sync::atomic::Ordering::Relaxed);
+        clip::KEY.store(self.cfg.win_v && !self.full, std::sync::atomic::Ordering::Relaxed);
+        self.bar.info.show = self.cfg.bar;
+        self.bar.draw(&self.g);
+        self.dock.wake();
+    }
+
+    /// A dock of another size is a new dock in a new window.
+    fn new_dock(&mut self) {
+        let vh = (dock::view_height(self.cfg.icon, self.cfg.zoom) * self.g.s).ceil() as i32;
+        let Ok(h) = window(w!("Lumen dock"), VIEW, 0, self.sh - vh, self.sw, vh) else { return };
+        unsafe { let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA); }
+        self.cfg.pins = Some(self.dock.pins());
+        let Ok(d) = Dock::new(&self.g, h, self.sw as f32 / self.g.s, &self.cfg) else { unsafe { let _ = DestroyWindow(h); } return };
+        self.dock = d;
+        let old = std::mem::replace(&mut self.dock_view, h);
+        unsafe { let _ = DestroyWindow(old); }
+        self.asked.retain(|a| !a.starts_with("dock "));
+        // the new size can be seen for a moment
+        self.seen = Instant::now() + Duration::from_millis(1500);
+        self.dock_edges(false);
+        self.layer();
+        self.refresh();
+    }
+
+    fn pref_act(&mut self, a: prefs::Act, done: bool) {
+        use prefs::{Act, Key};
+        let Some(Pop::Prefs(c)) = &mut self.pop else { return };
+        let (k, v) = match a { Act::Page(n) => return c.go(n), Act::Close => { c.card.closing = true; return; } Act::Set(k, v) => (k, v) };
+        c.dirty = true;
+        // what cannot be taken back is asked twice
+        if matches!(k, Key::Wipe | Key::Reset | Key::Quit | Key::Forget) && c.sure != Some(k) { c.sure = Some(k); return; }
+        c.sure = None;
+        let size = (self.cfg.icon, self.cfg.zoom);
+        if prefs::set(&mut self.cfg, k, v) {
+            if matches!(k, Key::Icon | Key::Zoom | Key::Reset) && done { self.new_dock(); }
+            if k == Key::Hide || k == Key::Reset && size == (self.cfg.icon, self.cfg.zoom) { self.dock_edges(false); }
+            if k == Key::Ring && self.cfg.sound { alarm::sound(prefs::RINGS[self.cfg.ring as usize % 5], false); }
+            if k == Key::Lean && self.cfg.lean { self.ask_starts(true); }
+            if done { self.cfg.save(); }
+            self.apply();
+            return self.draw_panel();
+        }
+        match k {
+            Key::Start => { sys::set_autostart(v != 0.0); if let Some(Pop::Prefs(c)) = &mut self.pop { c.start = sys::autostart(); } }
+            Key::Wipe => { self.clips.retain(|c| c.pinned); self.clips_changed(true); }
+            Key::Bells => { self.pop.as_mut().unwrap().card().closing = true; self.toggle_bells(); }
+            Key::Tray => { self.pop.as_mut().unwrap().card().closing = true; self.show_tray(); }
+            Key::File => { self.pop.as_mut().unwrap().card().closing = true; self.setting(26); }
+            Key::Quit => self.quit = Some(false),
+            _ => {}
+        }
+    }
+
     fn clips_changed(&mut self, save: bool) {
         if save { let _ = self.clip_tx.send(clip::Ask::Save(self.clips.clone())); }
         if let Some(Pop::Clips(c)) = &mut self.pop { c.refresh(&self.clips, false); }
     }
     /// Under its button in the menu bar, or beside the cursor when Win+V asked for it.
     fn toggle_clips(&mut self, near: bool) {
-        if let Some(mut p) = self.pop.take() {
-            if matches!(p, Pop::Clips(_)) && !p.card().closing { p.card().closing = true; self.pop = Some(p); return; }
-            let h = p.card().h;
-            drop(p);
-            unsafe { let _ = DestroyWindow(h); }
-        }
+        if self.leave_pop(|p| matches!(p, Pop::Clips(_))) { return; }
         let Some((h, mut x)) = self.card_window(w!("Lumen clipboard"), clips::H, Hit::Clip) else { return };
         if near {
             let (s, mut c) = (self.g.s, POINT::default());
@@ -619,12 +839,7 @@ impl Lumen {
 
     fn toggle_pop(&mut self, under: Hit) {
         let cal = under == Hit::Clock;
-        if let Some(mut p) = self.pop.take() {
-            if matches!(p, Pop::Cal(_)) == cal && !matches!(p, Pop::Clips(_)) { p.card().closing = true; self.pop = Some(p); return; }
-            let h = p.card().h;
-            drop(p);
-            unsafe { let _ = DestroyWindow(h); }
-        }
+        if self.leave_pop(|p| if cal { matches!(p, Pop::Cal(_)) } else { matches!(p, Pop::Control(_)) }) { return; }
         let Some((h, x)) = self.card_window(if cal { w!("Lumen calendar") } else { w!("Lumen control") }, if cal { calendar::H } else { control::H }, under) else { return };
         let p = if cal { calendar::Cal::new(&self.g, h, x, sys::today()).map(Pop::Cal) } else { control::Control::new(&self.g, h, x).map(Pop::Control) };
         let Ok(p) = p else { unsafe { let _ = DestroyWindow(h); } return };
@@ -649,6 +864,7 @@ impl Lumen {
                 if (c.vol, c.bat, c.left) != new && c.drag.is_none() { (c.vol, c.bat, c.left) = new; c.dirty = true; }
             }
             Some(Pop::Cal(c)) => c.tick(sys::time(), sys::today()),
+            Some(Pop::Tasks(c)) if !c.card.closing => if let Some(m) = &self.meter { let _ = m.send(()); },
             _ => {}
         }
     }
@@ -769,6 +985,50 @@ impl Lumen {
                         VK_DELETE => self.clip_act(clips::Act::Drop(n)),
                         _ => {}
                     },
+                    _ => {}
+                }
+            }
+            Some(Pop::Tasks(c)) => {
+                let hit = c.hit(x, y);
+                match m {
+                    WM_MOUSEMOVE => c.point(hit),
+                    WM_MOUSELEAVE => c.point(None),
+                    WM_MOUSEWHEEL => c.wheel((w >> 16) as u16 as i16 as f32 / 120.0),
+                    WM_LBUTTONUP => if let Some(a) = hit { self.task_act(a); },
+                    WM_CHAR => {
+                        match char::from_u32(w as u32) { Some('\u{8}') => { c.query.pop(); } Some(k) if !k.is_control() => c.query.push(k), _ => return }
+                        c.typed();
+                    }
+                    WM_KEYDOWN => match VIRTUAL_KEY(w as u16) { VK_UP => c.arrow(-1), VK_DOWN => c.arrow(1), VK_DELETE => self.task_act(tasks::Act::End), _ => {} },
+                    _ => {}
+                }
+            }
+            Some(Pop::Bells(c)) => {
+                let hit = c.hit(x, y);
+                match m {
+                    WM_MOUSEMOVE => c.point(hit),
+                    WM_MOUSELEAVE => c.point(None),
+                    WM_MOUSEWHEEL => c.wheel((w >> 16) as u16 as i16 as f32 / 120.0),
+                    WM_LBUTTONUP => if let Some(a) = hit { self.bell_act(a); },
+                    WM_CHAR => { match char::from_u32(w as u32) { Some('\u{8}') => { c.input.pop(); } Some(k) if !k.is_control() && c.input.chars().count() < 120 => c.input.push(k), _ => return } c.dirty = true; }
+                    WM_KEYDOWN if w == VK_RETURN.0 as usize => self.bell_act(bells::Act::Add),
+                    _ => {}
+                }
+            }
+            Some(Pop::Prefs(c)) => {
+                let hit = c.hit(x, y, &self.cfg);
+                match m {
+                    WM_MOUSEMOVE => if let (Some(k), Some(v)) = (c.drag, c.pulled(x, &self.cfg)) { self.pref_act(prefs::Act::Set(k, v), false); } else { c.point(hit); },
+                    WM_MOUSELEAVE => if c.drag.is_none() { c.point(None); },
+                    WM_LBUTTONDOWN => if let Some(prefs::Act::Set(k, v)) = hit { if c.slides(k, &self.cfg) { c.drag = Some(k); unsafe { SetCapture(h); } self.pref_act(prefs::Act::Set(k, v), false); } },
+                    WM_LBUTTONUP => if let Some(k) = c.drag.take() {
+                        unsafe { let _ = ReleaseCapture(); }
+                        c.drag = Some(k);
+                        let v = c.pulled(x, &self.cfg);
+                        c.drag = None;
+                        if let Some(v) = v { self.pref_act(prefs::Act::Set(k, v), true); }
+                    } else if let Some(a) = hit { self.pref_act(a, true); },
+                    WM_KEYDOWN => match VIRTUAL_KEY(w as u16) { VK_UP => c.turn(-1), VK_DOWN | VK_TAB => c.turn(1), _ => {} },
                     _ => {}
                 }
             }
@@ -989,9 +1249,7 @@ impl Lumen {
 
     fn settings_menu(&self) -> Vec<(usize, String, bool)> {
         let c = &self.cfg;
-        vec![(20, "Phóng to icon khi rê chuột".into(), c.magnify), (21, "Hiệu ứng bay vào dock khi thu nhỏ".into(), c.genie), (22, "Tự ẩn dock".into(), c.autohide),
-            (23, format!("Tự động dọn RAM khi trên {}%", c.ram_threshold), c.ram_auto), (24, "Chạy cùng Windows".into(), sys::autostart()), (28, "Win+V mở clipboard của Lumen".into(), c.win_v), (0, String::new(), false),
-            (25, "Hiện taskbar Windows tạm thời".into(), false), (26, "Mở file cài đặt".into(), false), (27, "Thoát Lumen".into(), false)]
+        vec![(29, "Cài đặt Lumen…".into(), false), (0, String::new(), false), (20, "Phóng to icon khi rê chuột".into(), c.magnify), (22, "Tự ẩn dock".into(), c.autohide)]
     }
 
     fn setting(&mut self, n: usize) {
@@ -1004,7 +1262,7 @@ impl Lumen {
             25 => return self.show_tray(),
             26 => return sys::open("notepad.exe", &format!("\"{}\"", config::dir().join("config.txt").display())),
             27 => { self.quit = Some(false); return; }
-            28 => { self.cfg.win_v ^= true; clip::KEY.store(self.cfg.win_v, std::sync::atomic::Ordering::Relaxed); }
+            29 => return self.open_prefs(0),
             _ => return,
         }
         self.cfg.save();
@@ -1013,13 +1271,14 @@ impl Lumen {
     }
 
     fn logo_menu(&mut self) {
-        let mut m: Vec<(usize, String, bool)> = [(40, "Cài đặt Windows"), (41, "Trình quản lý tác vụ"), (42, "File Explorer"), (0, "")].iter().map(|x| (x.0, x.1.to_string(), false)).collect();
-        m.extend(self.settings_menu());
-        m.extend([(0, ""), (43, "Khoá máy"), (44, "Ngủ"), (45, "Khởi động lại…"), (46, "Tắt máy…")].iter().map(|x| (x.0, x.1.to_string(), false)));
+        let mut m: Vec<(usize, String, bool)> = [(29, "Cài đặt Lumen…"), (41, "Trình quản lý tác vụ"), (47, "Báo thức và nhắc hẹn"), (48, "Clipboard"), (0, ""), (40, "Cài đặt Windows"), (42, "File Explorer"), (25, "Hiện khay của Windows")].iter().map(|x| (x.0, x.1.to_string(), false)).collect();
+        m.extend([(0, ""), (43, "Khoá máy"), (44, "Ngủ"), (45, "Khởi động lại…"), (46, "Tắt máy…"), (0, ""), (27, "Thoát Lumen")].iter().map(|x| (x.0, x.1.to_string(), false)));
         let sure = |t: PCWSTR| unsafe { MessageBoxW(Some(self.main), t, w!("Lumen"), MB_OKCANCEL | MB_ICONQUESTION | MB_TOPMOST) == IDOK };
         match self.popup(self.main, &m) {
             40 => sys::open("ms-settings:", ""),
-            41 => sys::open("taskmgr.exe", ""),
+            41 => self.toggle_tasks(),
+            47 => self.toggle_bells(),
+            48 => self.toggle_clips(false),
             42 => sys::open("explorer.exe", ""),
             43 => sys::open("rundll32.exe", "user32.dll,LockWorkStation"),
             44 => unsafe { let _ = SetSuspendState(0, 0, 0); },
@@ -1060,7 +1319,8 @@ impl Lumen {
             Hit::Logo => self.logo_menu(),
             Hit::Tray => self.show_tray(),
             Hit::Ram => self.toggle_panel(),
-            Hit::Cpu => sys::open("taskmgr.exe", ""),
+            Hit::Cpu => self.toggle_tasks(),
+            Hit::Bell => self.toggle_bells(),
             Hit::Clip => self.toggle_clips(false),
             Hit::Quick | Hit::Volume | Hit::Clock => self.toggle_pop(h),
         }
@@ -1105,6 +1365,7 @@ impl Lumen {
                         WM_CLOSE => self.quit = Some(false),
                         WM_CLIPBOARDUPDATE => { let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
+                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), n => self.open_prefs(n - 10) },
                         TEST_TOGGLE => {
                             let t = HWND(w as _);
                             mark(if l == 1 { "hover" } else { "toggle" });
@@ -1135,6 +1396,7 @@ impl Lumen {
                         WM_MOUSELEAVE => if !(cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some()) { self.dock.cursor = None },
                         WM_LBUTTONDOWN => {
                             self.press = self.dock.hit(sx).map(|i| (i, sx));
+                            self.dock.press(self.press.map(|p| p.0));
                             unsafe { SetCapture(h); }
                             // this click may hide the window in front
                             self.taken = None;
@@ -1143,6 +1405,7 @@ impl Lumen {
                         WM_LBUTTONUP => {
                             unsafe { let _ = ReleaseCapture(); }
                             let p = self.press.take();
+                            self.dock.press(None);
                             if let Some(i) = self.dock.drag.take() { self.dock.pin(i, true); self.save_pins(); }
                             else if let (Some((i, _)), Some(j)) = (p, self.dock.hit(sx)) { if i == j { self.click(i); } }
                         }
@@ -1168,6 +1431,15 @@ impl Lumen {
                         _ => {}
                     }
                     self.bar.draw(&self.g);
+                } else if self.banner.as_ref().is_some_and(|b| b.h == h) {
+                    let hit = bells::Banner::hit(x, y);
+                    let b = self.banner.as_mut().unwrap();
+                    match m {
+                        WM_MOUSEMOVE if b.over != hit => (b.over, b.dirty) = (hit, true),
+                        WM_MOUSELEAVE => (b.over, b.dirty) = (None, true),
+                        WM_LBUTTONUP => if let Some(again) = hit { self.answer(again); },
+                        _ => {}
+                    }
                 } else if self.pop.as_mut().is_some_and(|p| p.card().h == h) {
                     self.pop_event(h, m, w, x, y);
                 } else if self.panel.as_ref().is_some_and(|p| p.card.h == h) {
@@ -1217,11 +1489,12 @@ impl Lumen {
 
     /// One frame; true while anything moves.
     fn step(&mut self, dt: f32) -> bool {
+        let dt = dt * [0.72, 1.0, 1.4][self.cfg.pace.min(2) as usize];
         if self.genie.is_none() && self.flight.is_none() && self.dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(90)) { self.refresh(); }
         // hides shortly after the cursor left, so that slipping off for a moment does not close it
         let held = self.dock.cursor.is_some() || self.press.is_some() || !self.cfg.autohide;
         if held { self.seen = Instant::now(); }
-        let hide = !held && self.seen.elapsed() > Duration::from_millis(350);
+        let hide = !held && self.seen.elapsed() > Duration::from_millis(self.cfg.hide_ms as u64);
         if hide != self.dock.hidden { self.dock.hidden = hide; self.dock.wake(); }
         let mut moving = self.dock.step(&self.g, dt, self.cfg.magnify).unwrap_or(false);
         let s = self.g.s;
@@ -1234,12 +1507,13 @@ impl Lumen {
         // pictures are large; none is kept once the dock is gone
         if hide && self.flight.is_none() && self.pic.take().is_some() { self.stage.end(); }
         self.soon = !held && !hide;
-        if let Some(g) = &mut self.genie { if g.step(dt) { moving = true; } else { self.genie = None; } }
-        if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.card.h; self.panel = None; unsafe { let _ = DestroyWindow(h); } } } }
+        if let Some(g) = &mut self.genie { if g.step(dt) { moving = true; } else { let h = g.source(); self.genie = None; self.dock.gulp(h); } }
+        if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.card.h; self.panel = None; self.g.trim(); unsafe { let _ = DestroyWindow(h); } } } }
         if let Some(p) = &mut self.pop {
             let h = p.card().h;
-            match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt), Pop::Clips(c) => c.step(&self.g, dt, &self.clips) } { Some(m) => moving |= m, None => { self.pop = None; unsafe { let _ = DestroyWindow(h); } } }
+            match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt), Pop::Clips(c) => c.step(&self.g, dt, &self.clips), Pop::Tasks(c) => c.step(&self.g, dt, &self.imgs), Pop::Bells(c) => c.step(&self.g, dt, &self.alarms), Pop::Prefs(c) => c.step(&self.g, dt, &self.cfg) } { Some(m) => moving |= m, None => { (self.pop, self.meter) = (None, None); self.g.trim(); unsafe { let _ = DestroyWindow(h); } } }
         }
+        if let Some(b) = &mut self.banner { match b.step(&self.g, dt) { Some(m) => moving |= m, None => { let h = b.h; self.banner = None; unsafe { let _ = DestroyWindow(h); } } } }
         if let Some(p) = &mut self.pad { match p.step(dt) { Some(m) => moving |= m, None => {
             let h = p.h;
             self.pad = None;
@@ -1249,6 +1523,13 @@ impl Lumen {
         } } }
         moving
     }
+}
+
+/// Asks every window of a program to close, politely: the app may still offer to save. False if it has none.
+fn ask_close(exe: &str) -> bool {
+    let w: Vec<HWND> = sys::app_windows().into_iter().filter(|&h| sys::proc_path(sys::pid_of(h)).is_some_and(|p| sys::file_name(&p) == exe)).collect();
+    for &h in &w { unsafe { let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } }
+    !w.is_empty()
 }
 
 /// What one cleaning brought, in two short lines.
