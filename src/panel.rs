@@ -22,7 +22,10 @@ pub enum Act { Clean, Deep, Auto, Less, More, Row(usize), Close(usize), Page(boo
 
 pub struct View<'a> { pub split: (f32, f32, f32), pub hist: &'a [f32], pub auto: bool, pub limit: u32, pub cleaning: bool, pub note: (&'a str, &'a str), pub starts: &'a [Entry], pub lean: bool, pub lean_note: (&'a str, &'a str), pub keep: &'a [String], pub imgs: &'a HashMap<String, Rc<Image>> }
 
-pub struct Panel { pub h: HWND, _t: DesktopWindowTarget, body: ContainerVisual, sf: CompositionDrawingSurface, t: f32, pub closing: bool, pub over: Option<Act>, pub top: Vec<Use>, pub starts: bool, pub scroll: usize, shown: Option<(f32, f32)>, to: (f32, f32) }
+pub struct Panel { pub h: HWND, _t: DesktopWindowTarget, body: ContainerVisual, sf: CompositionDrawingSurface, t: f32, pub closing: bool, pub over: Option<Act>, pub top: Vec<Use>, pub starts: bool, pub scroll: usize, shown: Option<(f32, f32)>, to: (f32, f32), since: f32 }
+
+/// Memory figures wobble every second. Only a change worth seeing glides; redrawing the card for each wobble cost a whole CPU core.
+fn glides(a: (f32, f32), b: (f32, f32)) -> bool { (a.0 - b.0).abs() + (a.1 - b.1).abs() > 0.25 }
 
 impl Panel {
     pub fn size() -> (f32, f32) { (W + 2.0 * M, H + 2.0 * M) }
@@ -42,7 +45,7 @@ impl Panel {
         body.SetCenterPoint(v3(W / 2.0, 0.0))?;
         body.SetOpacity(0.0)?;
         root.Children()?.InsertAtTop(&body)?;
-        Ok(Panel { h, _t: t, body, sf, t: 0.0, closing: false, over: None, top: vec![], starts: false, scroll: 0, shown: None, to: (0.0, 0.0) })
+        Ok(Panel { h, _t: t, body, sf, t: 0.0, closing: false, over: None, top: vec![], starts: false, scroll: 0, shown: None, to: (0.0, 0.0), since: 0.0 })
     }
 
     pub fn hit(starts: bool, x: f32, y: f32) -> Option<Act> {
@@ -81,7 +84,10 @@ impl Panel {
             let f = (-7.0 * dt).exp();
             *s = (self.to.0 + (s.0 - self.to.0) * f, self.to.1 + (s.1 - self.to.1) * f);
             if (s.0 - self.to.0).abs() + (s.1 - self.to.1).abs() < 0.01 { *s = self.to; }
-            (moving, draw) = (true, true);
+            moving = true;
+            // thirty pictures a second are plenty for a number
+            self.since += dt;
+            if self.since > 0.03 || *s == self.to { self.since = 0.0; draw = true; }
         } }
         Some((moving, draw))
     }
@@ -90,7 +96,9 @@ impl Panel {
         let total = (v.split.0 + v.split.1 + v.split.2).max(0.1);
         self.to = (v.split.0, v.split.1);
         // the figures glide to a new value, so what a cleaning gained can be seen
-        let (used, cached) = *self.shown.get_or_insert(self.to);
+        let s = self.shown.get_or_insert(self.to);
+        if !glides(*s, self.to) { *s = self.to; }
+        let (used, cached) = *s;
         let pct = used / total;
         let hue = if pct > 0.88 { [1.0, 0.48, 0.38, 1.0] } else if pct > 0.75 { [1.0, 0.74, 0.35, 1.0] } else { [0.32, 0.82, 0.56, 1.0] };
         let _ = g.redraw(&self.sf, g.s, |c| {
@@ -189,6 +197,11 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn small_wobbles_do_not_animate() {
+        assert!(!glides((11.9, 2.5), (11.98, 2.44)));
+        assert!(glides((11.9, 2.5), (10.7, 2.5)));
+    }
     #[test]
     fn buttons_are_where_they_are_drawn() {
         let at = |x: f32, y: f32| Panel::hit(false, x + M, y + M);
