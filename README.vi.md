@@ -1,4 +1,4 @@
-# Lumen
+# Lumen: Better window animation
 
 [English](README.md) · **Tiếng Việt**
 
@@ -35,7 +35,7 @@ Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lạ
 
 ## Cài đặt
 
-**[Tải Lumen-Setup.exe](https://github.com/MinhTri12995/lumen/releases/latest/download/Lumen-Setup.exe)** rồi mở lên là xong. Lumen cài cho người dùng hiện tại, không cần quyền quản trị, tự chạy cùng Windows và ẩn taskbar của Windows trong lúc chạy. Muốn gỡ thì vào Cài đặt Windows, mục Ứng dụng.
+**[Tải Lumen-Setup.exe](https://github.com/MinhTri12995/Better-window-animation/releases/latest/download/Lumen-Setup.exe)** rồi mở lên là xong. Lumen cài cho người dùng hiện tại, không cần quyền quản trị, tự chạy cùng Windows và ẩn taskbar của Windows trong lúc chạy. Muốn gỡ thì vào Cài đặt Windows, mục Ứng dụng.
 
 File chưa có chữ ký số nên lần đầu Windows có thể hiện "Windows đã bảo vệ PC của bạn". Mỗi bản phát hành có ghi mã SHA-256 để bạn đối chiếu, hoặc bạn tự build theo phần bên dưới.
 
@@ -87,7 +87,7 @@ Lumen vẽ bằng CPU nên không đánh thức card đồ hoạ rời. Một ti
 
 ## Góp ý
 
-Bạn thấy gì ổn, gì chưa ổn, thiếu gì thì viết trong [Issues](https://github.com/MinhTri12995/lumen/issues), và cứ chia sẻ Lumen cho mọi người. Dự án không nhận đóng góp code (pull request). Bạn vẫn được tự sửa bản của mình.
+Bạn thấy gì ổn, gì chưa ổn, thiếu gì thì viết trong [Issues](https://github.com/MinhTri12995/Better-window-animation/issues), và cứ chia sẻ Lumen cho mọi người. Dự án không nhận đóng góp code (pull request). Bạn vẫn được tự sửa bản của mình.
 
 ## Ai làm
 

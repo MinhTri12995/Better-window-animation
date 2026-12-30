@@ -1,4 +1,4 @@
-# Lumen
+# Lumen: Better window animation
 
 **English** · [Tiếng Việt](README.vi.md)
 
@@ -34,7 +34,7 @@ Startup switches are the same ones Task Manager uses and can be turned back on a
 
 ## Install
 
-**[Download Lumen-Setup.exe](https://github.com/MinhTri12995/lumen/releases/latest/download/Lumen-Setup.exe)** and open it. It installs for the current user, without administrator rights, starts with Windows and hides the Windows taskbar while it runs. Remove it under Windows Settings, Apps.
+**[Download Lumen-Setup.exe](https://github.com/MinhTri12995/Better-window-animation/releases/latest/download/Lumen-Setup.exe)** and open it. It installs for the current user, without administrator rights, starts with Windows and hides the Windows taskbar while it runs. Remove it under Windows Settings, Apps.
 
 The file is not signed, so Windows may show "Windows protected your PC" the first time. Each release lists the SHA-256 of its file for you to compare, or build it yourself (below).
 
@@ -85,7 +85,7 @@ cargo build --release
 
 ## Comments
 
-Tell us what works, what doesn't and what you miss in [Issues](https://github.com/MinhTri12995/lumen/issues), and share Lumen with anyone. Code contributions (pull requests) are not accepted. You are free to change your own copy.
+Tell us what works, what doesn't and what you miss in [Issues](https://github.com/MinhTri12995/Better-window-animation/issues), and share Lumen with anyone. Code contributions (pull requests) are not accepted. You are free to change your own copy.
 
 ## Who made it
 
