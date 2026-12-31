@@ -1473,7 +1473,8 @@ impl Lumen {
 
     // ---- all windows ----
 
-    fn toggle_view(&mut self) {
+    /// `only` leaves just these: the windows of one app.
+    fn toggle_view(&mut self, only: Option<Vec<HWND>>) {
         if self.view.is_some() { return self.leave_view(None); }
         if self.full { return; }
         self.close_pad(false);
@@ -1481,7 +1482,7 @@ impl Lumen {
         self.end_flight();
         self.genie = None;
         let mut l = vec![];
-        for h in sys::app_windows() {
+        for h in sys::app_windows().into_iter().filter(|h| only.as_ref().is_none_or(|o| o.contains(h))) {
             let hidden = unsafe { IsIconic(h).as_bool() };
             let win = if hidden { self.rects.get(&(h.0 as isize)).copied().or_else(|| sys::landing(h)).unwrap_or(RECT { left: 0, top: 0, right: 1280, bottom: 800 }) } else { sys::frame_rect(h) };
             if win.right - win.left < 40 || win.bottom - win.top < 40 { continue; }
@@ -1797,7 +1798,7 @@ impl Lumen {
                 unsafe {
                     if w.contains(&self.front) && !IsIconic(self.front).as_bool() {
                         if w.len() == 1 { self.send_down(w[0]); }
-                        else { sys::activate(*w.last().unwrap()); }
+                        else { self.toggle_view(Some(w)); }
                     } else if let Some(&h) = w.iter().find(|h| !IsIconic(**h).as_bool()) { self.bring_back(h); }
                     else { self.bring_back(w[0]); }
                 }
@@ -1879,7 +1880,7 @@ impl Lumen {
             41 => self.toggle_tasks(),
             47 => self.toggle_bells(),
             48 => self.toggle_clips(false),
-            49 => self.toggle_view(),
+            49 => self.toggle_view(None),
             50 => self.toggle_modes(),
             n if (menu::MODES..menu::MODES + 4).contains(&n) => self.toggle_mode(Mode::ALL[n - menu::MODES]),
             43 => sys::open("rundll32.exe", "user32.dll,LockWorkStation"),
@@ -2037,9 +2038,9 @@ impl Lumen {
                         WM_CLOSE => self.quit = Some(false),
                         WM_CLIPBOARDUPDATE => { if self.snip.as_ref().is_some_and(|s| s.1 && s.0.elapsed().as_secs() < 120) && clip::has_picture() { self.paste_pic(300); } let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
-                        clip::VIEW => self.toggle_view(),
+                        clip::VIEW => self.toggle_view(None),
                         SHOW => if !matches!(self.pop, Some(Pop::Prefs(_))) { self.open_prefs(0) },
-                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_mode(Mode::Quiet), 20 => self.toggle_pad(), 21 => self.toggle_view(), 22 => self.toggle_modes(), 23 => { self.film_end = Some(focus::now() + 62); self.film_pick = 1; } 30..=33 => self.toggle_mode(Mode::ALL[w - 30]), n if n < 10 => {} n => self.open_prefs(n - 10) },
+                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_mode(Mode::Quiet), 20 => self.toggle_pad(), 21 => self.toggle_view(None), 22 => self.toggle_modes(), 24 => if let Some(i) = self.dock.items.iter().position(|i| i.wins.len() > 1) { let w = self.dock.items[i].wins.clone(); self.toggle_view(Some(w)); }, 23 => { self.film_end = Some(focus::now() + 62); self.film_pick = 1; } 30..=33 => self.toggle_mode(Mode::ALL[w - 30]), n if n < 10 => {} n => self.open_prefs(n - 10) },
                         clip::ALT => self.alt_key(w == 1),
                         TEST_BYE => { self.sham = (w != 0).then_some(w as isize); if l == 1 { self.bye.cover(); } }
                         TEST_TOGGLE => {

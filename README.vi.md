@@ -9,7 +9,7 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 - **Dock**: phóng to icon theo chuột, kéo thả để sắp xếp, tự ẩn khi làm việc và hiện lại khi đưa chuột xuống đáy màn hình.
 - **Hiệu ứng ẩn và mở lại**: cửa sổ bay vào icon của nó trên dock. Khi mở lại, hình chụp của cửa sổ bay ra ngay và che đến khi app vẽ xong. Hình chỉ nằm trong RAM, không ghi ra ổ đĩa.
 - **Tắt app chậm và êm**: cửa sổ bạn đóng bằng nút X, Alt+F4 hoặc từ dock sẽ chìm xuống một chút rồi tan dần trong 0,6 giây. Phần ghép hình của Windows tự chạy chuyển động này nên app bận cũng không làm nó khựng. Tắt được trong mục Hiệu ứng.
-- **Toàn cảnh cửa sổ**: Win+Tab, hoặc menu mặt trăng, cho mọi cửa sổ bay ra thành một lưới, hình trong đó vẫn đang chạy. Bấm hoặc dùng phím mũi tên và Enter để chuyển tới, Delete để đóng, Esc để thoát. Muốn dùng bản của Windows thì tắt trong mục Hiệu ứng.
+- **Toàn cảnh cửa sổ**: Win+Tab, hoặc menu mặt trăng, cho mọi cửa sổ bay ra thành một lưới, hình trong đó vẫn đang chạy. Bấm hoặc dùng phím mũi tên và Enter để chuyển tới, Delete để đóng, Esc để thoát. Bấm icon trên dock của app đang ở trước mặt mà có nhiều cửa sổ thì chỉ hiện các cửa sổ của app đó. Muốn dùng bản của Windows thì tắt trong mục Hiệu ứng.
 - **Theo Hz của màn hình**: chuyển động cùng tốc độ trên màn hình 60, 120, 144 hay 165 Hz.
 - **Thanh menu**: tên app đang mở, RAM, CPU, clipboard, báo thức, âm lượng, mạng, pin, giờ. Ẩn hiện từng mục tuỳ ý.
 - **Dynamic Island**: hiện ở giữa thanh menu khi có nhạc, kèm bìa và sóng nhạc theo màu bìa. Bấm vào để lùi bài, tạm dừng, qua bài.
