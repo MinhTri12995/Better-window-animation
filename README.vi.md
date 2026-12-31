@@ -2,7 +2,7 @@
 
 [English](README.md) · **Tiếng Việt**
 
-Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 1 MB, không cần cài thêm gì.
+Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RAM tự động. Viết bằng Rust, chỉ một file exe khoảng 1,5 MB, không cần cài thêm gì.
 
 ## Có gì bên trong
 

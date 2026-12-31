@@ -2,7 +2,7 @@
 
 **English** · [Tiếng Việt](README.vi.md)
 
-A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in Rust, one exe of about 1 MB, nothing else to install.
+A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in Rust, one exe of about 1.5 MB, nothing else to install.
 
 ## What it does
 
