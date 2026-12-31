@@ -30,7 +30,7 @@ pub fn find_key(t: &str) -> Option<&str> { t.split(|c: char| !(c.is_ascii_alphan
 pub enum J { Null, Bool(bool), Num(f64), Str(String), List(Vec<J>), Map(Vec<(String, J)>) }
 impl J {
     pub fn get(&self, k: &str) -> Option<&J> { if let J::Map(m) = self { m.iter().find(|x| x.0 == k).map(|x| &x.1) } else { None } }
-    fn list(&self) -> &[J] { if let J::List(l) = self { l } else { &[] } }
+    pub fn list(&self) -> &[J] { if let J::List(l) = self { l } else { &[] } }
     pub fn str(&self) -> Option<&str> { if let J::Str(s) = self { Some(s) } else { None } }
 }
 pub fn quote(s: &str) -> String {
@@ -143,8 +143,10 @@ impl Groups {
     }
 }
 
-fn request(model: &str, ask: &str, l: &str) -> String {
-    format!("{{\"model\":{},\"reasoning_effort\":\"low\",\"max_tokens\":8000,\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]}}", quote(model), quote(ask), quote(l))
+fn request(model: &str, ask: &str, l: &str) -> String { wish(model, ask, &quote(l), "") }
+/// `content` is JSON already, for a question that carries a picture; `more` holds further fields, each ending in a comma.
+pub fn wish(model: &str, ask: &str, content: &str, more: &str) -> String {
+    format!("{{\"model\":{},{more}\"reasoning_effort\":\"low\",\"max_tokens\":8000,\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{content}}}]}}", quote(model), quote(ask))
 }
 fn question(model: &str, apps: &[App], h: &Habits) -> String {
     let mut l = String::new();
@@ -163,12 +165,30 @@ fn question(model: &str, apps: &[App], h: &Habits) -> String {
 pub fn plain(s: &str, most: usize) -> String { clean(s, most).replace('|', " ") }
 fn clean(s: &str, most: usize) -> String { s.chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|c| !"[]".contains(*c)).take(most).collect::<String>().trim().into() }
 
-/// The JSON inside the answer of the model.
-fn inner(body: &str) -> Option<J> {
-    let j = read(body.trim())?;
-    let t = j.get("choices")?.list().first()?.get("message")?.get("content")?.str()?;
-    read(t.get(t.find('{')?..=t.rfind('}')?)?)
+/// What the model said. Services differ: the text comes whole, in parts, or as a stream of pieces although none was asked for.
+pub fn words(body: &str) -> Option<String> {
+    let piece = |j: &J| -> Option<String> {
+        let c = j.get("choices")?.list().first()?;
+        let t = match c.get("message").or_else(|| c.get("delta")).and_then(|m| m.get("content")).or_else(|| c.get("text"))? {
+            J::Str(s) => s.clone(),
+            J::List(l) => l.iter().filter_map(|p| p.get("text").and_then(J::str)).collect(),
+            _ => return None,
+        };
+        Some(t)
+    };
+    let t = match read(body.trim_start_matches('\u{feff}').trim()) {
+        Some(j) => piece(&j)?,
+        None => body.lines().filter_map(|l| piece(&read(l.strip_prefix("data:")?.trim())?)).collect(),
+    };
+    // some think aloud first
+    let t = t.rsplit("</think>").next().unwrap_or("").trim().to_string();
+    (!t.is_empty()).then_some(t)
 }
+/// The first JSON object in a text, whatever stands around it.
+pub fn dig(t: &str) -> Option<J> {
+    t.match_indices('{').take(20).find_map(|(n, _)| { let mut r = Reader { b: t.as_bytes(), p: n }; r.value(0).filter(|j| matches!(j, J::Map(m) if !m.is_empty())) })
+}
+fn inner(body: &str) -> Option<J> { dig(&words(body)?) }
 
 /// Nothing in the answer is taken on trust: unknown numbers, doubles and empty groups drop out.
 pub fn answer(body: &str, apps: &[App]) -> Option<Groups> {
@@ -191,23 +211,69 @@ pub fn answer(body: &str, apps: &[App]) -> Option<Groups> {
 
 /// Asks once; the error is a sentence for the person.
 pub fn sort(url: &str, model: &str, apps: &[App], h: &Habits) -> Result<Groups, String> {
-    let body = send(url, &question(model, apps, h))?;
-    answer(&body, apps).ok_or_else(odd)
+    each(url, model, false, 120, |m| question(m, apps, h), |b| answer(b, apps))
 }
 /// One question with JSON for an answer.
-pub fn talk(url: &str, model: &str, ask: &str, l: &str) -> Result<J, String> { inner(&send(url, &request(model, ask, l))?).ok_or_else(odd) }
+pub fn talk(url: &str, model: &str, ask: &str, l: &str) -> Result<J, String> { each(url, model, false, 120, |m| request(m, ask, l), inner) }
+
+/// Asks the chosen model, and when that one fails or talks nonsense up to two free ones from the list of the service, so nobody pays for a second try.
+/// `pic`: the model has to be able to see.
+pub fn each<T>(url: &str, model: &str, pic: bool, wait: i32, ask: impl Fn(&str) -> String, take: impl Fn(&str) -> Option<T>) -> Result<T, String> {
+    static GOOD: Mutex<Option<String>> = Mutex::new(None);
+    let good = GOOD.lock().unwrap().clone();
+    let mut names = vec![good.clone().filter(|_| !pic).unwrap_or_else(|| model.into())];
+    let (mut n, mut first) = (0, None);
+    while n < names.len() {
+        let r = send(url, &ask(&names[n]), wait);
+        let e = match r {
+            Ok(b) => match take(&b) {
+                Some(x) => { if n > 0 && !pic { *GOOD.lock().unwrap() = Some(names[n].clone()); } return Ok(x); }
+                None => odd(),
+            },
+            Err((e, true)) => return Err(e),
+            Err((e, false)) => e,
+        };
+        first.get_or_insert(e);
+        if n == 0 {
+            if good.is_some() { *GOOD.lock().unwrap() = None; }
+            let l = others(url).map(|b| free(&b, pic)).unwrap_or_default();
+            for m in l { if names.len() < 3 && !names.contains(&m) { names.push(m); } }
+        }
+        n += 1;
+    }
+    Err(first.unwrap_or_else(odd))
+}
+/// The public list of models; the key does not go along.
+fn others(url: &str) -> Option<String> { let u = url.strip_suffix("/chat/completions")?; call(&format!("{u}/models"), None, 10).filter(|r| r.0 == 200).map(|r| r.1) }
+/// Those that cost nothing and work now, quick ones first.
+fn free(body: &str, pic: bool) -> Vec<String> {
+    let Some(j) = read(body.trim()) else { return vec![] };
+    let mut l: Vec<(u8, String)> = j.get("data").map_or(&[][..], J::list).iter().filter_map(|m| {
+        let id = m.get("id")?.str()?;
+        let zero = |k: &str| m.get("pricing").and_then(|p| p.get(k)) == Some(&J::Num(0.0));
+        let can = |k: &str| m.get("capabilities").and_then(|c| c.get(k)) == Some(&J::Bool(true));
+        let idle = |k: &str| matches!(m.get(k), None | Some(J::Null) | Some(J::Bool(false)));
+        let ok = m.get("access_tier").and_then(J::str) == Some("free") && zero("input") && zero("output") && can("tools") && (!pic || can("vision")) && idle("maintenance_until") && idle("discontinued")
+            && !["coder", "code", "translate", "stealth"].iter().any(|w| id.contains(w));
+        ok.then(|| (if id.contains("flash") && !id.contains("omni") { 0 } else if id.contains("plus") { 1 } else { 2 }, id.to_string()))
+    }).collect();
+    l.sort_by_key(|x| x.0);
+    l.into_iter().map(|x| x.1).collect()
+}
 fn odd() -> String { tr("AI trả lời không đúng dạng, thử lại nhé", "The answer made no sense, try again").into() }
-fn send(url: &str, question: &str) -> Result<String, String> {
-    let key = key().ok_or_else(|| tr("Chưa có key, hãy chép key rồi bấm Dán", "No key yet: copy it, then press Paste").to_string())?;
-    let (code, body) = post(url, &key, question).ok_or_else(|| tr("Không kết nối được, xem lại mạng", "No connection, check the network").to_string())?;
-    match code {
+/// The error comes with whether it is of no use to ask another model.
+fn send(url: &str, question: &str, wait: i32) -> Result<String, (String, bool)> {
+    let key = key().ok_or_else(|| tr("Chưa có key, hãy chép key rồi bấm Dán", "No key yet: copy it, then press Paste").to_string()).map_err(|e| (e, true))?;
+    let (code, body) = call(url, Some((&key, question)), wait).ok_or_else(|| (tr("Không kết nối được, xem lại mạng", "No connection, check the network").to_string(), true))?;
+    let r: Result<String, String> = match code {
         200 => Ok(body),
         401 | 403 => Err(tr("Key sai hoặc đã bị thu hồi", "The key is wrong or was revoked").into()),
         402 => Err(tr("Tài khoản xKiro hết tiền hoặc hết lượt", "The xKiro account has no balance left").into()),
         404 => Err(tr("Không có model này, xem ai_model trong file cài đặt", "No such model, see ai_model in the settings file").into()),
         429 => Err(tr("Đang gọi quá nhiều, chờ chút rồi thử lại", "Too many requests, try again soon").into()),
         n => Err(say!("Máy chủ AI báo lỗi {}", "The AI server answered with error {}", n)),
-    }
+    };
+    r.map_err(|e| (e, code == 401))
 }
 
 // ---- the line to the server ----
@@ -237,17 +303,19 @@ fn parts(url: &str) -> Option<(String, u16, String, bool)> {
     (!host.is_empty() && !host.contains('@') && (tls || host == "127.0.0.1")).then(|| (host.into(), port, format!("/{path}"), tls))
 }
 
-fn post(url: &str, key: &str, body: &str) -> Option<(u32, String)> {
+/// With key and body it asks a question, without it fetches what everybody may see.
+fn call(url: &str, ask: Option<(&str, &str)>, wait: i32) -> Option<(u32, String)> {
+    let body = ask.map_or("", |a| a.1);
     let (host, port, path, tls) = parts(url)?;
     let null = std::ptr::null();
     unsafe {
         let s = Line::new(WinHttpOpen(w!("Lumen").0, 4, null, null, 0))?;
-        WinHttpSetTimeouts(s.0, 10_000, 10_000, 20_000, 120_000);
+        WinHttpSetTimeouts(s.0, 10_000, 10_000, 20_000, wait * 1000);
         let c = Line::new(WinHttpConnect(s.0, HSTRING::from(host).as_ptr(), port, 0))?;
-        let r = Line::new(WinHttpOpenRequest(c.0, w!("POST").0, HSTRING::from(path).as_ptr(), null, null, std::ptr::null(), if tls { 0x0080_0000 } else { 0 }))?;
+        let r = Line::new(WinHttpOpenRequest(c.0, if ask.is_some() { w!("POST").0 } else { w!("GET").0 }, HSTRING::from(path).as_ptr(), null, null, std::ptr::null(), if tls { 0x0080_0000 } else { 0 }))?;
         // never follow to another address: the key would go along
         if WinHttpSetOption(r.0, 88, &0, 4) == 0 { return None; }
-        let head = sys::wide(&format!("Content-Type: application/json\r\nAuthorization: Bearer {key}\r\n"));
+        let head = sys::wide(&ask.map_or("Accept: application/json\r\n".into(), |a| format!("Content-Type: application/json\r\nAuthorization: Bearer {}\r\n", a.0)));
         if WinHttpSendRequest(r.0, head.as_ptr(), u32::MAX, body.as_ptr(), body.len() as u32, body.len() as u32, 0) == 0 || WinHttpReceiveResponse(r.0, 0) == 0 { return None; }
         let (mut code, mut n) = (0u32, 4u32);
         // the status as a number
@@ -284,6 +352,24 @@ mod tests {
         assert_eq!((g.of["app:Word"], g.of["app:Zalo"], g.of.len()), (0, 1, 2));
         assert_eq!(Groups::parse(&g.to_text()), g);
         assert!(answer(&say("sorry"), &apps()).is_none() && answer("{}", &apps()).is_none());
+    }
+    #[test]
+    fn answers_in_other_shapes_are_understood() {
+        let g = |b: &str| words(b);
+        assert_eq!(g(r#"{"choices":[{"message":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}]}"#).as_deref(), Some("ab"));
+        assert_eq!(g("data: {\"choices\":[{\"delta\":{\"content\":\"xin \"}}]}\n\ndata: {\"choices\":[{\"delta\":{}}]}\ndata: {\"choices\":[{\"delta\":{\"content\":\"ch\u{e0}o\"}}]}\ndata: [DONE]\n").as_deref(), Some("xin ch\u{e0}o"));
+        assert_eq!(g(r#"{"choices":[{"message":{"content":"<think>hm {x}</think> ok"}}]}"#).as_deref(), Some("ok"));
+        assert!(g("<html>").is_none() && g(r#"{"choices":[{"message":{"content":null}}]}"#).is_none());
+        assert_eq!(dig("Here {you} go: {\"a\":1} and {\"b\":2}"), Some(J::Map(vec![("a".into(), J::Num(1.0))])));
+        assert!(dig("{ \"a\": ").is_none());
+    }
+    #[test]
+    fn only_free_models_that_work_are_tried_instead() {
+        let m = |id: &str, tier: &str, cost: u8, see: bool, more: &str| format!(r#"{{"id":"{id}","access_tier":"{tier}","pricing":{{"input":{cost},"output":{cost}}},"capabilities":{{"tools":true,"vision":{see}}}{more}}}"#);
+        let l = format!("{{\"data\":[{}]}}", [m("a/max:free", "free", 0, false, ""), m("a/dear", "paid", 1, true, ""), m("a/top:free", "premium", 0, true, ""), m("b/flash:free", "free", 0, true, ""), m("c/flash:free", "free", 0, true, ",\"maintenance_until\":\"2027\"")].join(","));
+        assert_eq!(free(&l, false), ["b/flash:free", "a/max:free"]);
+        assert_eq!(free(&l, true), ["b/flash:free"]);
+        assert!(free("oops", false).is_empty());
     }
     #[test]
     fn the_question_is_valid_and_the_address_safe() {

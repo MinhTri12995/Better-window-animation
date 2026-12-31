@@ -12,6 +12,7 @@ A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in 
 - **Any refresh rate**: motion runs at the same speed on every screen, whatever its Hz.
 - **Modes**, one click under the moon. *Film*: the screen stays on, no notifications, bar and island step back. *Game*: also rests every effect, cleans memory once and leaves it alone afterwards. *Study*: 25 minutes, then a 5 minute break, with a longer one every fourth time; the island counts down and notifications come through only during breaks. Everything goes back to how it was when you switch off, or after six hours at most.
 - **Modes that start by themselves**: a game that stays in front turns on *Game*, a film in full screen turns on *Film*, and both end with it. *Game* can also close apps that have nothing to do with the game, the way their own X button does, and opens them again afterwards, minimised. Nothing is uninstalled. Browsers, editors, office apps, launchers, voice chat and the apps you protected from cleaning are never closed. *Film* gives the screen the warmer white of a cinema and gives your own colours back at the end. If Lumen gets an app wrong, right-click it in the dock and tick or untick *This is a game*. Each part has its switch under Settings, Modes.
+- **Lumen assistant** in the Launchpad search field, with your own xKiro key. Describe an app ("something to edit photos") and it shows the ones you have; ask a question and the answer appears right there. Paste a picture with Ctrl+V or snip a part of the screen to ask about it. For news of the day it searches the web and names its pages, and *Need more* opens Google with your question. Press Tab to ask.
 - **Menu bar**: the app in front, RAM, CPU, clipboard, alarms, volume, network, battery, clock. Hide what you don't need.
 - **Dynamic Island**: shows in the middle of the menu bar while music plays, with the cover and bars in its colour. Click it for previous, pause and next.
 - **Focus**: 30 minutes without Windows notifications, with a countdown in the island. They come back by themselves, also after a crash. Your alarms still ring. Apps that draw their own pop-ups are not covered.
@@ -38,6 +39,8 @@ Startup switches are the same ones Task Manager uses and can be turned back on a
 **AI groups (off by default).** Lumen sends nothing anywhere until you paste your own [xKiro](https://docs.xkiro.com) key under Settings, Sorting apps, and press Sort. Then, once per press, it sends the names of your apps and how often each is used at which time of day. No window titles, no files, nothing about you. The key is encrypted for your Windows account and never leaves the PC except to that address. `ai_url` and `ai_model` in the settings file accept any OpenAI-compatible https service.
 
 **AI for modes (off by default, uses the same key).** With *Let the AI recognise* on under Settings, Modes, Lumen sends the names and file names of open apps it does not know, once for each app, to learn which are games and which may be closed. When a film starts it sends the title of that one window, so that the colours can suit the film. A film in a browser means the title of that tab. Turn the switch off and only the built-in lists are used.
+
+**The assistant (uses the same key).** Nothing is sent while you type. When you press Ask, Lumen sends the question, the names of your installed apps, the date and time and, if you added one, the picture. Questions that need today's facts go out a second time with web search on. Lumen stops searching after about 17 searches in 24 hours, below the 20 that xKiro gives away; the paid deep research of xKiro is never used. If the chosen model fails, up to two free ones are tried. Turn it off under Settings, Sorting apps.
 
 ## Install
 
@@ -80,6 +83,7 @@ cargo build --release
 | `gfx.rs`, `motion.rs` | drawing with Windows.UI.Composition and Direct2D; springs and frame pacing |
 | `habit.rs`, `ai.rs` | counting app use, AI groups |
 | `sense.rs`, `color.rs` | what kind each app is, screen colours for films |
+| `ask.rs`, `help.rs` | the assistant: questions and answers, its card |
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, menu bar, Launchpad, memory card |
 | `card.rs`, `rows.rs`, `menu.rs` | the glass card and moving list others build on; menus |
 | `control.rs`, `device.rs`, `net.rs` | Control Center, radios, brightness, music, networks |

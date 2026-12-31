@@ -14,6 +14,7 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 - **Dynamic Island**: hiện ở giữa thanh menu khi có nhạc, kèm bìa và sóng nhạc theo màu bìa. Bấm vào để lùi bài, tạm dừng, qua bài.
 - **Chế độ**, bấm một lần trong menu mặt trăng. *Xem phim*: màn hình không tắt, không thông báo, thanh menu và đảo lùi lại. *Chơi game*: thêm việc cho mọi hiệu ứng nghỉ, dọn RAM một lần rồi để yên cho game. *Học bài*: học 25 phút, nghỉ 5 phút, cứ bốn hiệp có một lần nghỉ dài; đảo đếm ngược và thông báo chỉ hiện lúc nghỉ. Tắt đi, hoặc sau tối đa sáu tiếng, mọi thứ trở lại như cũ.
 - **Chế độ tự bật**: mở game thì tự vào *Chơi game*, xem phim toàn màn hình thì tự vào *Xem phim*, thoát ra thì tự tắt. *Chơi game* còn đóng các app không liên quan, giống như bạn bấm nút X, rồi mở lại ở dạng thu nhỏ khi chơi xong. Không gỡ cài đặt gì cả. Trình duyệt, trình soạn thảo, Office, launcher, app gọi thoại và app bạn đã giữ khỏi dọn RAM không bao giờ bị đóng. *Xem phim* đổi màn hình sang tông ấm như rạp rồi trả lại đúng màu cũ. Nếu Lumen nhận nhầm, bấm chuột phải app trên dock và chọn hoặc bỏ chọn *Đây là game*. Từng phần bật tắt được trong Cài đặt, mục Chế độ.
+- **Trợ lý Lumen** ngay trong ô tìm app, dùng key xKiro của bạn. Tả app cần tìm ("app chỉnh ảnh") là nó chỉ ra app có trên máy; hỏi một câu là có câu trả lời tại chỗ. Dán ảnh bằng Ctrl+V hoặc chụp một vùng màn hình để hỏi về ảnh. Câu cần tin mới thì nó tra web và ghi nguồn, còn *Cần thêm thông tin* mở Google với đúng câu đó. Bấm Tab để hỏi.
 - **Tập trung**: 30 phút không có thông báo của Windows, đếm ngược ngay trên đảo. Hết giờ thông báo tự bật lại, kể cả khi Lumen bị lỗi giữa chừng. Báo thức của bạn vẫn reo. App tự vẽ thông báo riêng thì không chặn được.
 - **Clipboard**: Win+V mở lịch sử chữ, ảnh, liên kết và tệp. Tìm không cần dấu, ghim, bấm để dán. Bỏ qua mật khẩu mà app đánh dấu riêng tư. Lịch sử lưu trên máy có mã hoá.
 - **Tác vụ**: CPU và RAM của từng app, đóng, tắt hẳn hoặc dọn riêng.
@@ -39,6 +40,8 @@ Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lạ
 **Nhóm AI (mặc định tắt).** Lumen không gửi gì ra ngoài cho tới khi bạn tự dán key [xKiro](https://docs.xkiro.com) trong Cài đặt, mục Sắp xếp app, rồi bấm Phân tích. Mỗi lần bấm, Lumen gửi một lần tên các app và số lần dùng theo buổi. Không gửi tiêu đề cửa sổ, tệp hay thông tin về bạn. Key được mã hoá theo tài khoản Windows và chỉ gửi tới đúng địa chỉ đó. `ai_url` và `ai_model` trong file cài đặt nhận mọi dịch vụ https tương thích OpenAI.
 
 **AI cho chế độ (mặc định tắt, dùng chung key).** Khi bật *Nhờ AI nhận diện* trong Cài đặt, mục Chế độ, Lumen gửi tên app và tên file của những app đang mở mà nó chưa biết, mỗi app một lần, để biết đâu là game và app nào đóng được. Khi bắt đầu xem phim, Lumen gửi tiêu đề của đúng cửa sổ đó để chọn màu hợp với phim. Xem trong trình duyệt thì đó là tiêu đề của tab. Tắt đi thì Lumen chỉ dùng danh sách có sẵn.
+
+**Trợ lý (dùng chung key).** Đang gõ thì không gửi gì. Khi bấm Hỏi, Lumen gửi câu hỏi, tên các app đã cài, ngày giờ và ảnh nếu bạn có thêm. Câu cần thông tin trong ngày được gửi lần thứ hai kèm tra web. Lumen dừng tra web sau khoảng 17 lượt trong 24 giờ, dưới mức 20 lượt xKiro cho miễn phí, và không bao giờ dùng phần nghiên cứu sâu có tính tiền của xKiro. Model đang chọn bị lỗi thì Lumen thử thêm tối đa hai model miễn phí. Tắt được trong Cài đặt, mục Sắp xếp app.
 
 ## Cài đặt
 
@@ -74,6 +77,7 @@ cargo build --release
 | `gfx.rs` | vẽ bằng Windows.UI.Composition và Direct2D |
 | `habit.rs`, `ai.rs` | đếm app hay dùng, nhóm AI |
 | `sense.rs`, `color.rs` | nhận loại app, màu màn hình khi xem phim |
+| `ask.rs`, `help.rs` | trợ lý: hỏi đáp, ô hiển thị |
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
 | `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
 | `clip.rs`, `clips.rs` | lịch sử clipboard và bảng của nó |

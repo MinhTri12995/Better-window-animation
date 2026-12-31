@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
 use crate::{focus::Mode, lang::tr};
-mod bar; mod calendar; mod ai; mod alarm; mod bells; mod bye; mod card; mod clip; mod clips; mod color; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod sense; mod shot; mod startup; mod sys; mod tasks;
+mod bar; mod calendar; mod ai; mod alarm; mod ask; mod bells; mod bye; mod card; mod clip; mod clips; mod color; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod help; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod sense; mod shot; mod startup; mod sys; mod tasks;
 
 use bar::{Bar, Hit};
 use config::{Config, Show};
@@ -111,7 +111,7 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Kinds(std::result::Result<Vec<(App, sense::Kind)>, String>), Look(std::result::Result<(color::Look, String), String>), Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Groups(std::result::Result<ai::Groups, String>), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
+enum Res { Told(u32, std::result::Result<ask::Reply, String>), Pic(Option<ask::Pic>), Kinds(std::result::Result<Vec<(App, sense::Kind)>, String>), Look(std::result::Result<(color::Look, String), String>), Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Groups(std::result::Result<ai::Groups, String>), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
@@ -164,7 +164,7 @@ struct Lumen {
     apps: sys::Apps, rects: HashMap<isize, RECT>, front: HWND, before_pad: HWND, used: HashMap<String, Instant>,
     imgs: HashMap<String, Rc<Image>>, asked: HashSet<String>, list: Vec<App>, req: Sender<Req>, res: Receiver<Res>, out: Out,
     dirty: Option<Instant>, full: bool, peek: Option<Instant>, tick: u64, cpu: sys::Cpu, vol: Option<IAudioEndpointVolume>,
-    native_off: Option<Instant>, urgent: Sender<Req>, cached: bool, left: usize, seen: Instant, soon: bool, cleaning: bool, last_clean: Option<Instant>, note: (String, String), waits: u64, usage: startup::Usage, habits: habit::Habits, groups: ai::Groups, asking: bool, starts: Vec<startup::Entry>, lean_note: (String, String), hist: Vec<f32>, area: (i32, i32, i32, i32), press: Option<(usize, f32)>, tracked: HashSet<isize>, quit: Option<bool>, pad_px: i32,
+    native_off: Option<Instant>, urgent: Sender<Req>, cached: bool, left: usize, seen: Instant, soon: bool, cleaning: bool, last_clean: Option<Instant>, note: (String, String), waits: u64, usage: startup::Usage, habits: habit::Habits, groups: ai::Groups, asking: bool, snip: Option<(Instant, bool, String)>, starts: Vec<startup::Entry>, lean_note: (String, String), hist: Vec<f32>, area: (i32, i32, i32, i32), press: Option<(usize, f32)>, tracked: HashSet<isize>, quit: Option<bool>, pad_px: i32,
 }
 
 fn xy(l: isize) -> (f32, f32) { ((l & 0xffff) as u16 as i16 as f32, ((l >> 16) & 0xffff) as u16 as i16 as f32) }
@@ -217,7 +217,7 @@ impl Lumen {
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
-                cleaning: false, last_clean: None, note: notes().0, waits: 1, usage: startup::Usage::load(), habits: habit::Habits::load(), groups: ai::Groups::load(), asking: false, starts: vec![], lean_note: notes().1, hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
+                cleaning: false, last_clean: None, note: notes().0, waits: 1, usage: startup::Usage::load(), habits: habit::Habits::load(), groups: ai::Groups::load(), asking: false, snip: None, starts: vec![], lean_note: notes().1, hist: vec![], area: Default::default(), press: None, tracked: Default::default(), quit: None,
                 pad_px: pad::icon_px(s),
             };
             l.apply();
@@ -540,6 +540,14 @@ impl Lumen {
                     clip::Got::Ready(ok) => if ok && !self.back.is_invalid() { let h = std::mem::take(&mut self.back); sys::to_front(h); clip::paste_into(h); },
                 },
                 Res::Song(s, art) => if self.music.is_some() { self.island.music(&self.g, s, art.map(|a| a.map(Rc::new))); }
+                Res::Told(no, r) => if let Some(p) = &mut self.pad { p.told(&self.g, no, r); },
+                Res::Pic(i) => {
+                    // back from the snipping tool
+                    if let Some((_, _, q)) = self.snip.take() {
+                        if self.pad.is_none() { self.toggle_pad(); if let Some(p) = &mut self.pad { sys::to_front(p.h); p.query = q; } }
+                    }
+                    if let Some(p) = &mut self.pad { p.picture(&self.g, i); }
+                }
                 Res::Kinds(r) => match r {
                     Ok(l) => { self.kinds.learn(&l); self.sensing = Some((Instant::now(), 20)); }
                     // no key, no network: not again at once
@@ -1357,9 +1365,10 @@ impl Lumen {
 
     fn toggle_pad(&mut self) {
         if let Some(p) = &mut self.pad { p.closing = true; return; }
+        self.snip = None;
         let s = self.g.s;
         let Ok(h) = window(w!("Launchpad"), TOOL, 0, 0, self.sw, self.sh) else { return };
-        match Pad::new(&self.g, h, self.sw as f32 / s, self.sh as f32 / s, &self.list, &self.imgs, pad::Plan { order: self.cfg.order, ranks: self.habits.ranks(&self.list), groups: self.groups.clone() }) {
+        match Pad::new(&self.g, h, self.sw as f32 / s, self.sh as f32 / s, &self.list, &self.imgs, pad::Plan { order: self.cfg.order, ranks: self.habits.ranks(&self.list), groups: self.groups.clone() }, self.cfg.helper.then(clip::has_picture)) {
             Ok(p) => {
                 self.pad = Some(p);
                 HURRY.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1372,6 +1381,49 @@ impl Lumen {
 
     fn close_pad(&mut self, back: bool) {
         if let Some(p) = &mut self.pad { if !p.closing { p.closing = true; if back { unsafe { let _ = SetForegroundWindow(self.before_pad); } } } }
+    }
+
+    // ---- the assistant ----
+
+    fn ask_help(&mut self) {
+        let Some(p) = &mut self.pad else { return };
+        let q = p.query.trim().to_string();
+        let Some(a) = &mut p.help else { return };
+        if matches!(a.state, help::State::Wait) || q.is_empty() && a.pic.is_none() { return; }
+        if !ai::has_key() { a.no_key(); return p.filter(&self.g); }
+        let (no, pic) = (a.begin(), a.pic.clone());
+        p.filter(&self.g);
+        let (out, apps, url, model) = (self.out.clone(), self.list.clone(), self.cfg.ai_url.clone(), self.cfg.ai_model.clone());
+        sys::spawn("ask", move || out.send(Res::Told(no, ask::ask(&url, &model, &q, pic.as_ref(), &apps))));
+    }
+    /// `after` gives the program that copied a moment to finish and to get out of the way.
+    fn paste_pic(&self, after: u64) {
+        let (out, h) = (self.out.clone(), self.main.0 as isize);
+        sys::spawn("picture", move || { sys::com(); std::thread::sleep(Duration::from_millis(after)); out.send(Res::Pic(clip::picture(HWND(h as _)))); });
+    }
+    fn help_act(&mut self, a: help::Act) {
+        use help::Act::*;
+        let Some(p) = &mut self.pad else { return };
+        match a {
+            Ask => self.ask_help(),
+            Google => { let u = ask::search(&p.query); self.close_pad(false); sys::open(&u, ""); }
+            Page(u) => if ask::safe(&u) { self.close_pad(false); sys::open(&u, ""); },
+            Paste => self.paste_pic(0),
+            // the tool opens once Launchpad is gone, or it would be in the picture
+            Snip => { self.snip = Some((Instant::now(), false, p.query.clone())); self.close_pad(false); }
+            Drop => { if let Some(h) = &mut p.help { h.pic = None; } p.typed(&self.g); }
+            Copy => {
+                let Some(h) = &mut p.help else { return };
+                let help::State::Said(r) = &h.state else { return };
+                let c = clip::Clip { id: 0, at: 0, pinned: false, body: std::sync::Arc::new(clip::Body::Text(r.text.clone())) };
+                h.copied = true;
+                h.draw(&self.g, &p.query);
+                // only copied, not typed into a window
+                self.back = HWND::default();
+                let _ = self.clip_tx.send(clip::Ask::Put(c));
+            }
+            Keys => { self.close_pad(false); self.open_prefs(6); }
+        }
     }
 
     fn start(&mut self, a: App) {
@@ -1842,7 +1894,7 @@ impl Lumen {
                     match m {
                         WM_TIMER => self.second(),
                         WM_CLOSE => self.quit = Some(false),
-                        WM_CLIPBOARDUPDATE => { let _ = self.clip_tx.send(clip::Ask::Grab); }
+                        WM_CLIPBOARDUPDATE => { if self.snip.as_ref().is_some_and(|s| s.1 && s.0.elapsed().as_secs() < 120) && clip::has_picture() { self.paste_pic(300); } let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
                         SHOW => if !matches!(self.pop, Some(Pop::Prefs(_))) { self.open_prefs(0) },
                         TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_mode(Mode::Quiet), 20 => self.toggle_pad(), 30..=33 => self.toggle_mode(Mode::ALL[w - 30]), n if n < 10 => {} n => self.open_prefs(n - 10) },
@@ -1955,18 +2007,30 @@ impl Lumen {
                         WM_MOUSEMOVE => p.hover(&self.g, x, y),
                         WM_LBUTTONUP if p.tab(x, y).is_some() => { let n = p.tab(x, y).unwrap() as u8; p.order(&self.g, n); self.cfg.order = n; self.cfg.save(); }
                         WM_MOUSEWHEEL => p.wheel((w >> 16) as u16 as i16 as f32 / 120.0),
+                        WM_LBUTTONUP if p.solid(x, y) => if let Some(a) = p.act(x, y) { self.help_act(a); },
                         WM_LBUTTONUP => match p.at(x, y).and_then(|n| p.app(n)) { Some(a) => self.start(a), None => self.close_pad(true) },
                         WM_CHAR => {
                             match char::from_u32(w as u32) {
                                 Some('\u{8}') => { p.query.pop(); }
-                                Some(c) if !c.is_control() => p.query.push(c),
+                                // Ctrl+V: a picture to ask about, or text
+                                Some('\u{16}') => {
+                                    if p.help.is_some() && clip::has_picture() { return self.paste_pic(0); }
+                                    let t = clip::copied(self.main).unwrap_or_default();
+                                    p.query.extend(t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(500));
+                                }
+                                Some(c) if !c.is_control() && p.query.chars().count() < 500 => p.query.push(c),
                                 _ => return,
                             }
-                            p.filter(&self.g);
+                            p.typed(&self.g);
                         }
                         WM_KEYDOWN => match VIRTUAL_KEY(w as u16) {
                             VK_ESCAPE => self.close_pad(true),
-                            VK_RETURN => if let Some(a) = p.chosen() { self.start(a) },
+                            // a question goes to the assistant, and so does what no app is called
+                            VK_RETURN => match p.chosen() {
+                                Some(a) if !p.asks() => self.start(a),
+                                _ => self.ask_help(),
+                            },
+                            VK_TAB if p.help.as_ref().is_some_and(|h| h.pic.is_some()) || p.help.is_some() && !p.query.trim().is_empty() => self.ask_help(),
                             VK_LEFT => p.arrow(-1, 0), VK_RIGHT => p.arrow(1, 0), VK_UP => p.arrow(0, -1), VK_DOWN => p.arrow(0, 1),
                             VK_TAB => { let n = (p.plan().order + 1) % 3; p.order(&self.g, n); self.cfg.order = n; self.cfg.save(); }
                             _ => {}
@@ -2025,6 +2089,7 @@ impl Lumen {
         if let Some(p) = &mut self.pad { match p.step(dt) { Some(m) => moving |= m, None => {
             let h = p.h;
             self.pad = None;
+            if let Some(s) = &mut self.snip { if !s.1 { s.1 = true; sys::open("ms-screenclip:", ""); } }
             HURRY.store(false, std::sync::atomic::Ordering::Relaxed);
             unsafe { let _ = DestroyWindow(h); }
             let _ = self.req.send(Req::Apps);

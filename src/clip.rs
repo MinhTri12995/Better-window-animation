@@ -167,6 +167,37 @@ pub fn copied(h: HWND) -> Option<String> {
     let u: Vec<u16> = bytes(TEXT)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|c| *c != 0).collect();
     Some(String::from_utf16_lossy(&u))
 }
+/// Whether there may be a picture to ask about; a copied file counts, too.
+pub fn has_picture() -> bool { has(BITMAP) || has(DROP) }
+/// The picture that was copied, or the picture file, made small enough to send. Slow, not for the main thread.
+pub fn picture(h: HWND) -> Option<crate::ask::Pic> {
+    unsafe {
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let src: IWICBitmapSource = {
+            let _o = Open::new(h)?;
+            if has(DROP) {
+                let mut b = vec![0u16; 1024];
+                let n = DragQueryFileW(HDROP(GetClipboardData(DROP).ok()?.0), 0, Some(&mut b)) as usize;
+                if n == 0 || n >= b.len() - 1 { return None; }
+                f.CreateDecoderFromFilename(PCWSTR(b.as_ptr()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?.into()
+            } else { f.CreateBitmapFromHBITMAP(HBITMAP(GetClipboardData(BITMAP).ok()?.0), Default::default(), WICBitmapIgnoreAlpha).ok()?.into() }
+        };
+        let (mut w, mut h) = (0, 0);
+        src.GetSize(&mut w, &mut h).ok()?;
+        if w == 0 || h == 0 || w as u64 * h as u64 > 100_000_000 { return None; }
+        let to = |k: f32| -> Option<Image> {
+            let s = f.CreateBitmapScaler().ok()?;
+            s.Initialize(&src, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1), WICBitmapInterpolationModeFant).ok()?;
+            let mut i = shot::pixels(&f, &s.into())?;
+            // what is see-through lies on white, as on paper
+            for p in i.px.as_chunks_mut::<4>().0 { let a = p[3]; for c in &mut p[..3] { *c = c.saturating_add(255 - a); } p[3] = 255; }
+            Some(i)
+        };
+        let big = to((1600.0 / w.max(h) as f32).min(1.0))?;
+        let jpeg = shot::pack(&f, &big)?;
+        Some(crate::ask::Pic { jpeg: Arc::new(jpeg), thumb: Arc::new(to((160.0 / w.max(h) as f32).min(1.0))?) })
+    }
+}
 const TEXT: u32 = 13;
 const BITMAP: u32 = 2;
 const DIB: u32 = 8;

@@ -24,7 +24,7 @@ pub const FOCUS: [u32; 4] = [15, 30, 45, 60];
 const STUDY: [u32; 2] = [25, 50];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Study, Switching, Sense, Tidy, Color, Start, Lang, Tray, File, Reset, Quit }
+pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Study, Switching, Sense, Helper, Tidy, Color, Start, Lang, Tray, File, Reset, Quit }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ctl { Switch(bool), Slide { v: f32, lo: f32, hi: f32, step: f32, show: String }, Pick(usize, Vec<String>), Button(&'static str) }
 pub struct Row { pub key: Key, pub name: &'static str, pub about: String, pub ctl: Ctl }
@@ -59,6 +59,7 @@ pub fn rows(page: usize, c: &Config, start: bool) -> Vec<Row> {
         6 => vec![r(Key::Order, tr("Thứ tự trong màn hình app", "Order in Launchpad"), tr("Đổi được ngay cạnh ô tìm app", "Also beside its search field"), pick(Some(c.order as usize), &[tr("Dùng", "Use"), tr("Nhóm", "Group"), "A-Z"])),
             r(Key::Habits, tr("Ghi nhận app hay dùng", "Learn which apps you use"), tr("Đếm và lưu ngay trên máy này", "Counted and kept on this PC"), Ctl::Switch(c.habits)),
             r(Key::Secret, tr("Key xKiro", "xKiro key"), if has_key() { tr("Đã lưu, chỉ mở được trên máy này", "Saved, only this PC can open it") } else { tr("Chép key rồi bấm Dán", "Copy your key, then press Paste") }, Ctl::Button(if has_key() { tr("Xoá", "Remove") } else { tr("Dán", "Paste") })),
+            r(Key::Helper, tr("Trợ lý trong ô tìm kiếm", "Assistant in the search field"), tr("Chỉ gửi cho xKiro khi bạn bấm Hỏi", "Sends to xKiro only when you ask"), Ctl::Switch(c.helper)),
             r(Key::Ai, tr("Nhờ AI chia nhóm", "Let the AI make groups"), &crate::ai::line(), Ctl::Button(tr("Phân tích", "Sort"))),
             r(Key::Unlearn, tr("Xoá số liệu đã ghi", "Forget what was learned"), tr("Cả số lần dùng lẫn các nhóm", "The counts and the groups"), Ctl::Button(tr("Xoá", "Clear")))],
         7 => vec![r(Key::Switching, tr("Tự bật chế độ", "Switch modes by itself"), tr("Khi mở game hoặc xem phim toàn màn hình", "When a game opens or a film fills the screen"), Ctl::Switch(c.auto)),
@@ -82,7 +83,7 @@ pub fn set(c: &mut Config, k: Key, v: f32) -> bool {
         Key::Bar(m) => if b { c.bar |= m } else { c.bar &= !m },
         Key::Genie => c.genie = b, Key::Pace => c.pace = v as u8, Key::Auto => c.ram_auto = b, Key::Limit => c.ram_threshold = v as u32, Key::Pause => c.ram_cooldown_s = v as u64 * 60, Key::Lean => c.lean = b,
         Key::Forget => c.ram_keep.clear(), Key::WinV => c.win_v = b, Key::Pics => c.clip_pics = b, Key::Keep => c.clip_keep = KEEPS[(v as usize).min(3)],
-        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Switching => c.auto = b, Key::Sense => c.sense = b, Key::Tidy => c.tidy = b, Key::Color => c.color = b, Key::Study => c.study = STUDY[(v as usize).min(1)], Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
+        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Switching => c.auto = b, Key::Sense => c.sense = b, Key::Helper => c.helper = b, Key::Tidy => c.tidy = b, Key::Color => c.color = b, Key::Study => c.study = STUDY[(v as usize).min(1)], Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
         Key::Sound => c.sound = b, Key::Ring => c.ring = v as u8, Key::Snooze => c.snooze = SNOOZE[(v as usize).min(3)],
         Key::Lang => c.lang = if b { "en" } else { "vi" }.into(),
         Key::Reset => *c = Config { ai_url: c.ai_url.clone(), ai_model: c.ai_model.clone(), lang: c.lang.clone(), pins: c.pins.clone(), ..Config::default() },

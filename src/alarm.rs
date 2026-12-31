@@ -18,6 +18,9 @@ pub fn short(n: usize) -> &'static str { let n = n % 7; if en() { ["Mon", "Tue",
 pub fn now() -> i64 { let t = unsafe { GetLocalTime() }; jd(t.wDay as i64, t.wMonth as i64, t.wYear as i64) * DAY + t.wHour as i64 * 3600 + t.wMinute as i64 * 60 + t.wSecond as i64 }
 pub fn hm(t: i64) -> String { format!("{:02}:{:02}", t % DAY / 3600, t % 3600 / 60) }
 
+/// Today, with the year.
+pub fn today() -> String { let t = unsafe { GetLocalTime() }; format!("{}/{}/{}", t.wDay, t.wMonth, t.wYear) }
+
 /// Day and month of a Julian day.
 fn date(j: i64) -> (i64, i64) {
     let a = j + 32044;

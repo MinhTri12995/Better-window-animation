@@ -89,7 +89,7 @@ pub fn drawn(now: &[[u8; 3]], was: &[[u8; 3]]) -> bool {
     same * 100 >= was.len() * 96 || variety(now) * 10 >= variety(was) * 7 && variety(now) > 6
 }
 
-fn pack(f: &IWICImagingFactory, i: &Image) -> Option<Vec<u8>> {
+pub fn pack(f: &IWICImagingFactory, i: &Image) -> Option<Vec<u8>> {
     let b = unsafe { f.CreateBitmapFromMemory(i.w, i.h, &GUID_WICPixelFormat32bppBGR, i.w * 4, &i.px).ok()? };
     encode(f, &b.into(), i.w, i.h, &GUID_ContainerFormatJpeg)
 }
