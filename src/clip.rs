@@ -330,6 +330,9 @@ pub fn run(owner: isize, rx: Receiver<Ask>, out: impl Fn(Got)) {
 
 /// Off while a game fills the screen, or when the user prefers the panel of Windows.
 pub static KEY: AtomicBool = AtomicBool::new(false);
+/// Win+Tab shows all windows, under the same conditions.
+pub static VIEW_KEY: AtomicBool = AtomicBool::new(false);
+pub const VIEW: u32 = WM_APP + 15;
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 pub const OPEN: u32 = WM_APP + 10;
 /// Alt went down (0) or F4 with it (1): the front window may be about to close.
@@ -345,15 +348,16 @@ unsafe extern "system" fn hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let v = VIRTUAL_KEY(k.vkCode as u16);
         if matches!(v, VK_LMENU | VK_MENU) { if ALT_DOWN.swap(down, Relaxed) != down && down { let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as _)), ALT, WPARAM(0), LPARAM(0)); } }
         else if v == VK_F4 && down && ALT_DOWN.load(Relaxed) { let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as _)), ALT, WPARAM(1), LPARAM(0)); }
-        if k.vkCode == VK_V.0 as u32 {
+        let ours = if k.vkCode == VK_V.0 as u32 { Some((&KEY, OPEN)) } else if v == VK_TAB { Some((&VIEW_KEY, VIEW)) } else { None };
+        if let Some((key, tell)) = ours {
             let on = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
             if !down && HELD.swap(false, Relaxed) { return LRESULT(1); }
             if down && HELD.load(Relaxed) { return LRESULT(1); }
-            if down && KEY.load(Relaxed) && (on(VK_LWIN) || on(VK_RWIN)) && !on(VK_CONTROL) && !on(VK_MENU) && !on(VK_SHIFT) {
+            if down && key.load(Relaxed) && (on(VK_LWIN) || on(VK_RWIN)) && !on(VK_CONTROL) && !on(VK_MENU) && !on(VK_SHIFT) {
                 HELD.store(true, Relaxed);
                 // a key without meaning, or letting go of Win would open the Start menu
                 sys::chord(&[VIRTUAL_KEY(0xE8)]);
-                let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as _)), OPEN, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(HWND(MAIN.load(Relaxed) as _)), tell, WPARAM(0), LPARAM(0));
                 return LRESULT(1);
             }
         }

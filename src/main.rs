@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
 use crate::{focus::Mode, lang::tr};
-mod bar; mod calendar; mod ai; mod alarm; mod ask; mod bells; mod bye; mod card; mod clip; mod clips; mod color; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod help; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod sense; mod shot; mod startup; mod sys; mod tasks;
+mod bar; mod calendar; mod ai; mod alarm; mod ask; mod bells; mod bye; mod card; mod clip; mod clips; mod color; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod help; mod install; mod island; mod lang; mod menu; mod modes; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod sense; mod shot; mod startup; mod sys; mod tasks; mod times; mod view;
 
 use bar::{Bar, Hit};
 use config::{Config, Show};
@@ -77,7 +77,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         TEST_OPEN if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
         TEST_TOGGLE | TEST_BYE if cfg!(debug_assertions) => push(Ev::Msg(h, m, w.0, l.0)),
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONUP | WM_MOUSEWHEEL | WM_CHAR | WM_KEYDOWN | WM_TIMER
-        | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_CLIPBOARDUPDATE | WM_DPICHANGED | clip::OPEN | clip::ALT | SHOW => push(Ev::Msg(h, m, w.0, l.0)),
+        | WM_ACTIVATE | WM_DISPLAYCHANGE | WM_ENDSESSION | WM_CLIPBOARDUPDATE | WM_DPICHANGED | clip::OPEN | clip::VIEW | clip::ALT | SHOW => push(Ev::Msg(h, m, w.0, l.0)),
         _ if m == CREATED.get() && m != 0 => push(Ev::Msg(h, m, 0, 0)),
         _ => {}
     }
@@ -111,12 +111,12 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Told(u32, std::result::Result<ask::Reply, String>), Pic(Option<ask::Pic>), Kinds(std::result::Result<Vec<(App, sense::Kind)>, String>), Look(std::result::Result<(color::Look, String), String>), Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Groups(std::result::Result<ai::Groups, String>), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
+enum Res { Face(isize, Option<Image>), Told(u32, std::result::Result<ask::Reply, String>), Pic(Option<ask::Pic>), Kinds(std::result::Result<Vec<(App, sense::Kind)>, String>), Look(std::result::Result<(color::Look, String), String>), Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Groups(std::result::Result<ai::Groups, String>), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
-enum Pop { Control(control::Control), Cal(calendar::Cal), Clips(clips::Clips), Tasks(Box<tasks::Tasks>), Bells(bells::Bells), Prefs(Box<prefs::Prefs>) }
-impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) => &mut c.card, Pop::Cal(c) => &mut c.card, Pop::Clips(c) => &mut c.card, Pop::Tasks(c) => &mut c.card, Pop::Bells(c) => &mut c.card, Pop::Prefs(c) => &mut c.card } } }
+enum Pop { Control(control::Control), Cal(calendar::Cal), Clips(clips::Clips), Tasks(Box<tasks::Tasks>), Bells(bells::Bells), Modes(modes::Modes), Prefs(Box<prefs::Prefs>) }
+impl Pop { fn card(&mut self) -> &mut card::Card { match self { Pop::Control(c) => &mut c.card, Pop::Cal(c) => &mut c.card, Pop::Clips(c) => &mut c.card, Pop::Tasks(c) => &mut c.card, Pop::Bells(c) => &mut c.card, Pop::Modes(c) => &mut c.card, Pop::Prefs(c) => &mut c.card } } }
 
 /// Radios, brightness and music. Starts with the first use and sleeps whenever the control center is closed.
 fn devices(rx: Receiver<device::Ask>, out: Out) {
@@ -156,7 +156,7 @@ struct Lumen {
     cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
     island: island::Island, isle_v: HWND, isle_in: HWND, isle: Option<[f32; 4]>, music: Option<Sender<music::Ask>>, focus: Option<focus::Focus>,
-    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>, Instant)>, down: Option<(HWND, Option<Receiver<()>>, Instant)>, busy: bool, near: bool, kinds: sense::Kinds, sensing: Option<(Instant, u64)>, auto: Option<Auto>, hush: Option<u32>, seen_for: u8, closing: Option<(Vec<(HWND, App)>, u8)>, closed: Vec<App>, watched: Option<(String, Instant)>, put_off: u8,
+    dock: Dock, bar: Bar, pad: Option<Pad>, view: Option<view::View>, times: times::Times, film_end: Option<u64>, film_pick: usize, taste: Option<Instant>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>, Instant)>, down: Option<(HWND, Option<Receiver<()>>, Instant)>, busy: bool, near: bool, kinds: sense::Kinds, sensing: Option<(Instant, u64)>, auto: Option<Auto>, hush: Option<u32>, seen_for: u8, closing: Option<(Vec<(HWND, App)>, u8)>, closed: Vec<App>, watched: Option<(String, Instant)>, put_off: u8,
     /// The picture of the hidden window the cursor is over, ready to fly.
     pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
     clips: Vec<clip::Clip>, clip_tx: Sender<clip::Ask>, back: HWND,
@@ -213,7 +213,7 @@ impl Lumen {
             let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(main);
             clip::listen(main);
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, down: None, busy: false, near: false, kinds: sense::Kinds::load(), sensing: None, auto: None, hush: None, seen_for: 0, closing: None, closed: vec![], watched: None, put_off: 0, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, view: None, times: times::Times::load(), film_end: None, film_pick: 0, taste: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, down: None, busy: false, near: false, kinds: sense::Kinds::load(), sensing: None, auto: None, hush: None, seen_for: 0, closing: None, closed: vec![], watched: None, put_off: 0, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -306,7 +306,7 @@ impl Lumen {
     fn check_full(&mut self, h: HWND) {
         let f = sys::is_fullscreen(h, self.sw, self.sh);
         if f != self.full { self.full = f; self.layer(); }
-        clip::KEY.store(self.cfg.win_v && !self.full, std::sync::atomic::Ordering::Relaxed);
+        clip::KEY.store(self.cfg.win_v && !self.full, std::sync::atomic::Ordering::Relaxed); clip::VIEW_KEY.store(self.cfg.win_tab && !self.full, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn refresh(&mut self) {
@@ -360,6 +360,7 @@ impl Lumen {
     fn second(&mut self) {
         self.ring();
         self.quiet();
+        self.count();
         if self.genie.is_some() || self.flight.is_some() { return; }
         self.sense();
         // the figures can wait until a movement is over, though not for ever
@@ -540,6 +541,7 @@ impl Lumen {
                     clip::Got::Ready(ok) => if ok && !self.back.is_invalid() { let h = std::mem::take(&mut self.back); sys::to_front(h); clip::paste_into(h); },
                 },
                 Res::Song(s, art) => if self.music.is_some() { self.island.music(&self.g, s, art.map(|a| a.map(Rc::new))); }
+                Res::Face(h, i) => if let (Some(v), Some(i)) = (&mut self.view, i) { v.picture(&self.g, h, &i); },
                 Res::Told(no, r) => if let Some(p) = &mut self.pad { p.told(&self.g, no, r); },
                 Res::Pic(i) => {
                     // back from the snipping tool
@@ -553,7 +555,7 @@ impl Lumen {
                     // no key, no network: not again at once
                     Err(_) => self.sensing = Some((Instant::now(), 900)),
                 },
-                Res::Look(r) => if let (Ok((k, why)), Some(Mode::Film)) = (r, self.mode()) {
+                Res::Look(r) => if let (Ok((k, why)), Some(Mode::Film), false) = (r, self.mode(), self.cfg.film_own) {
                     if color::show(Some(k)) && !why.is_empty() { self.island.say(tr("Màu cho phim này", "Colours for this one").into(), why); }
                 },
                 Res::Focus(f) => match f {
@@ -682,7 +684,7 @@ impl Lumen {
         let s = self.g.s;
         let (w, h) = (wide + 2.0 * card::M, height + 2.0 * card::M);
         let at = self.bar.left_of(under);
-        let x = (at - 120.0).min(self.sw as f32 / s - w + 4.0);
+        let x = (at - 120.0).min(self.sw as f32 / s - w + 4.0).max(-4.0);
         Some((window(name, TOOL, (x * s) as i32, ((bar::H - 6.0) * s) as i32, (w * s) as i32, (h * s) as i32).ok()?, (at + 20.0 - x).clamp(0.0, w)))
     }
 
@@ -789,6 +791,78 @@ impl Lumen {
         self.next_bell();
     }
 
+    // ---- the card for the modes ----
+
+    fn toggle_modes(&mut self) {
+        if self.leave_pop(|p| matches!(p, Pop::Modes(_))) { return; }
+        let Some((h, x)) = self.card_window(w!("Lumen modes"), modes::H, Hit::Logo) else { return };
+        let Ok(c) = modes::Modes::new(&self.g, h, x) else { unsafe { let _ = DestroyWindow(h); } return };
+        self.pop = Some(Pop::Modes(c));
+        self.show_card(h);
+    }
+    fn draw_modes(&mut self) {
+        let Some(Pop::Modes(c)) = &mut self.pop else { return };
+        if !std::mem::take(&mut c.dirty) { return; }
+        c.draw(&self.g, &self.cfg, modes::Now { mode: self.focus.as_ref().map(|f| f.mode), left: self.focus.as_ref().map(|f| f.left()), ends: self.film_end.map(|e| e as i64 - focus::now() as i64), pick: self.film_pick, times: &self.times, day: alarm::now() / alarm::DAY });
+    }
+    fn mode_act(&mut self, a: modes::Act, done: bool) {
+        use modes::Act::*;
+        match a {
+            Mode(n) => self.toggle_mode(focus::Mode::ALL[n.min(3)]),
+            Slide(n, v) => {
+                self.cfg.film_own = true;
+                let v = (v * 100.0).round() as u32;
+                match n { 0 => self.cfg.film_warm = v, 1 => self.cfg.film_deep = v, _ => self.cfg.film_lift = v }
+                self.try_colors();
+            }
+            Auto => {
+                self.cfg.film_own = !self.cfg.film_own;
+                if self.cfg.film_own { self.try_colors(); } else { self.taste = None; if self.mode() == Some(focus::Mode::Film) { self.watched = None; self.paint_film(); } else { color::show(None); } }
+            }
+            End(n) => { let n = n.min(4); self.film_pick = n; self.film_end = (n > 0).then(|| focus::now() + modes::ENDS[n] as u64 * 60); }
+            Goal(d) => self.cfg.goal = (self.cfg.goal as i32 + d).clamp(15, 720) as u32,
+        }
+        if done && !matches!(a, Mode(_) | End(_)) { self.cfg.save(); }
+        if let Some(Pop::Modes(c)) = &mut self.pop { c.dirty = true; }
+    }
+    fn own_look(&self) -> color::Look { color::Look { warm: self.cfg.film_warm as f32 / 100.0, deep: self.cfg.film_deep as f32 / 100.0, lift: self.cfg.film_lift as f32 / 100.0 } }
+    /// The screen shows at once what a slider does, for a few seconds also without a film.
+    fn try_colors(&mut self) {
+        self.cfg.color = true;
+        color::show(Some(self.own_look()));
+        self.taste = (self.mode() != Some(Mode::Film)).then(Instant::now);
+    }
+    /// Once a second: time studied and played, the end of a film, and colours that were only tried.
+    fn count(&mut self) {
+        let day = alarm::now() / alarm::DAY;
+        // a book needs no mouse, but after a quarter of an hour nobody is there
+        if self.focus.as_ref().is_some_and(|f| f.mode == Mode::Study && !f.rest) && sys::idle() < Duration::from_secs(900) { self.times.add(day, None); }
+        let h = self.front;
+        if !h.is_invalid() && sys::idle() < Duration::from_secs(300) && sys::is_app_window(h) {
+            if let Some(a) = self.app(h) {
+                if self.kinds.of(&a, &sys::proc_path(sys::pid_of(h)).unwrap_or_default()) == Some(sense::Kind::Game) { self.times.add(day, Some(&a.name)); }
+            }
+        }
+        if self.taste.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) && !matches!(&self.pop, Some(Pop::Modes(c)) if c.drag.is_some()) { self.taste = None; if self.mode() != Some(Mode::Film) { color::show(None); } }
+        if let Some(e) = self.film_end {
+            let left = e as i64 - focus::now() as i64;
+            if left == 60 { self.island.say(tr("Phim tắt sau 1 phút", "The film ends in 1 minute").into(), tr("Muốn xem tiếp thì mở Chế độ để hẹn lại", "Open Modes for more time").into()); }
+            if left <= 0 { self.end_film(left > -300); }
+        }
+        if let Some(Pop::Modes(c)) = &mut self.pop { c.dirty = true; }
+    }
+    /// `due` is false when the PC slept through it: then there is nothing left to end.
+    fn end_film(&mut self, due: bool) {
+        (self.film_end, self.film_pick) = (None, 0);
+        if !due { return; }
+        // a test run must not stop the user's music or turn the screen off
+        let test = cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some();
+        if self.island.plays() && !test { if let Some(m) = &self.music { let _ = m.send(music::Ask::Play); } }
+        if self.mode() == Some(Mode::Film) { self.stop_mode(); }
+        // someone who is still working keeps the screen
+        if sys::idle() > Duration::from_secs(60) && !test { unsafe { DefWindowProcW(self.main, WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2)); } }
+    }
+
     // ---- quiet time and the island ----
 
     /// Once a second while it is quiet: the time left, and the end of it.
@@ -813,6 +887,7 @@ impl Lumen {
     /// Colours for a film: the usual ones at once, better ones when the AI has had a look at the title.
     fn paint_film(&mut self) {
         if !self.cfg.color { return; }
+        if self.cfg.film_own { self.watched = Some((sys::title_of(self.front), Instant::now())); color::show(Some(self.own_look())); return; }
         let night = matches!(habit::part(alarm::now() % 86400 / 3600), 0 | 3);
         if self.watched.is_none() { color::show(Some(color::usual(night))); }
         let title = sys::title_of(self.front);
@@ -892,6 +967,8 @@ impl Lumen {
     /// What a mode did beyond the quiet: colours go back, closed apps return.
     fn put_back(&mut self) {
         self.watched = None;
+        self.taste = None;
+        self.times.save();
         color::show(None);
         self.closing = None;
         let l = std::mem::take(&mut self.closed);
@@ -1032,7 +1109,7 @@ impl Lumen {
     /// Hands the settings to the parts that keep a copy of their own.
     fn apply(&mut self) {
         clip::KEEP.store(self.cfg.clip_keep as usize, std::sync::atomic::Ordering::Relaxed);
-        clip::KEY.store(self.cfg.win_v && !self.full, std::sync::atomic::Ordering::Relaxed);
+        clip::KEY.store(self.cfg.win_v && !self.full, std::sync::atomic::Ordering::Relaxed); clip::VIEW_KEY.store(self.cfg.win_tab && !self.full, std::sync::atomic::Ordering::Relaxed);
         self.bar.info.show = self.cfg.bar;
         self.listen();
         self.bar.draw(&self.g);
@@ -1342,6 +1419,17 @@ impl Lumen {
                     _ => {}
                 }
             }
+            Some(Pop::Modes(c)) => {
+                let hit = modes::Modes::hit(x, y);
+                match m {
+                    WM_MOUSEMOVE => if let Some(n) = c.drag { self.mode_act(modes::Act::Slide(n, modes::Modes::pulled(x)), false); } else { c.point(hit); },
+                    WM_MOUSELEAVE => if c.drag.is_none() { c.point(None); },
+                    WM_LBUTTONDOWN => if let Some(modes::Act::Slide(n, v)) = hit { c.drag = Some(n); unsafe { SetCapture(h); } self.mode_act(modes::Act::Slide(n, v), false); },
+                    WM_LBUTTONUP => if let Some(n) = c.drag.take() { unsafe { let _ = ReleaseCapture(); } self.mode_act(modes::Act::Slide(n, modes::Modes::pulled(x)), true); }
+                        else if let Some(a) = hit.filter(|a| !matches!(a, modes::Act::Slide(..))) { self.mode_act(a, true); },
+                    _ => {}
+                }
+            }
             Some(Pop::Prefs(c)) => {
                 let hit = c.hit(x, y, &self.cfg);
                 match m {
@@ -1381,6 +1469,54 @@ impl Lumen {
 
     fn close_pad(&mut self, back: bool) {
         if let Some(p) = &mut self.pad { if !p.closing { p.closing = true; if back { unsafe { let _ = SetForegroundWindow(self.before_pad); } } } }
+    }
+
+    // ---- all windows ----
+
+    fn toggle_view(&mut self) {
+        if self.view.is_some() { return self.leave_view(None); }
+        if self.full { return; }
+        self.close_pad(false);
+        self.let_down(true);
+        self.end_flight();
+        self.genie = None;
+        let mut l = vec![];
+        for h in sys::app_windows() {
+            let hidden = unsafe { IsIconic(h).as_bool() };
+            let win = if hidden { self.rects.get(&(h.0 as isize)).copied().or_else(|| sys::landing(h)).unwrap_or(RECT { left: 0, top: 0, right: 1280, bottom: 800 }) } else { sys::frame_rect(h) };
+            if win.right - win.left < 40 || win.bottom - win.top < 40 { continue; }
+            let (a, title) = (self.app(h), sys::title_of(h));
+            l.push(view::Entry { h: h.0 as isize, title: if title.trim().is_empty() { a.as_ref().map_or(String::new(), |a| a.name.clone()) } else { title }, launch: a.map_or(String::new(), |a| a.launch), hidden, win });
+        }
+        // the hidden ones last, and not a whole attic of them
+        l.sort_by_key(|e| e.hidden);
+        l.truncate(24);
+        let Ok(h) = window(w!("Lumen view"), TOOL, 0, 0, self.sw, self.sh) else { return };
+        let ask: Vec<isize> = l.iter().filter(|e| e.hidden).map(|e| e.h).collect();
+        match view::View::new(&self.g, h, self.sw as f32, self.sh as f32, l, &self.imgs) {
+            Ok(v) => { self.view = Some(v); self.before_pad = self.front; unsafe { let _ = ShowWindow(h, SW_SHOWNOACTIVATE); } sys::to_front(h); }
+            Err(_) => unsafe { let _ = DestroyWindow(h); }
+        }
+        for k in ask { let out = self.out.clone(); let _ = self.shots.send(shot::Ask::Load(k, Box::new(move |i| out.send(Res::Face(k, i))))); }
+    }
+    fn leave_view(&mut self, to: Option<isize>) {
+        let Some(v) = self.view.as_mut().filter(|v| !v.closing) else { return };
+        let hidden = to.is_some_and(|h| v.hidden(h));
+        v.leave(to);
+        // behind the grid it can already come to the front; a hidden one flies out of the dock afterwards
+        match to { Some(h) if !hidden => sys::activate(HWND(h as _)), None => unsafe { let _ = SetForegroundWindow(self.before_pad); }, _ => {} }
+    }
+    /// Something else came to the front, perhaps the question of a window that was asked to close: it stays there.
+    fn lose_view(&mut self) {
+        let Some(v) = self.view.as_mut().filter(|v| !v.closing) else { return };
+        let ask = v.asked.filter(|a| a.1.elapsed() < Duration::from_secs(3)).map(|a| a.0);
+        v.leave(ask.or(Some(unsafe { GetForegroundWindow() }.0 as isize)));
+        v.picked = None;
+    }
+    fn view_close(&mut self, h: isize) {
+        let Some(v) = &mut self.view else { return };
+        v.asked = Some((h, Instant::now()));
+        unsafe { let _ = PostMessageW(Some(HWND(h as _)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); }
     }
 
     // ---- the assistant ----
@@ -1743,6 +1879,8 @@ impl Lumen {
             41 => self.toggle_tasks(),
             47 => self.toggle_bells(),
             48 => self.toggle_clips(false),
+            49 => self.toggle_view(),
+            50 => self.toggle_modes(),
             n if (menu::MODES..menu::MODES + 4).contains(&n) => self.toggle_mode(Mode::ALL[n - menu::MODES]),
             43 => sys::open("rundll32.exe", "user32.dll,LockWorkStation"),
             44 => unsafe { let _ = SetSuspendState(0, 0, 0); },
@@ -1874,7 +2012,10 @@ impl Lumen {
                 },
                 _ => {
                     if ev == EVENT_OBJECT_SHOW && self.peek.is_none() && matches!(sys::class_of(h).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") { sys::hide_taskbar(); }
-                    if ev != EVENT_OBJECT_SHOW { self.left(h); }
+                    if ev != EVENT_OBJECT_SHOW {
+                        self.left(h);
+                        if let Some(v) = &mut self.view { v.sync(&self.g, |k| { let k = HWND(k as _); unsafe { IsWindow(Some(k)).as_bool() && IsWindowVisible(k).as_bool() } }); }
+                    }
                     self.dirty.get_or_insert_with(Instant::now);
                 }
             },
@@ -1896,8 +2037,9 @@ impl Lumen {
                         WM_CLOSE => self.quit = Some(false),
                         WM_CLIPBOARDUPDATE => { if self.snip.as_ref().is_some_and(|s| s.1 && s.0.elapsed().as_secs() < 120) && clip::has_picture() { self.paste_pic(300); } let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
+                        clip::VIEW => self.toggle_view(),
                         SHOW => if !matches!(self.pop, Some(Pop::Prefs(_))) { self.open_prefs(0) },
-                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_mode(Mode::Quiet), 20 => self.toggle_pad(), 30..=33 => self.toggle_mode(Mode::ALL[w - 30]), n if n < 10 => {} n => self.open_prefs(n - 10) },
+                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_mode(Mode::Quiet), 20 => self.toggle_pad(), 21 => self.toggle_view(), 22 => self.toggle_modes(), 23 => { self.film_end = Some(focus::now() + 62); self.film_pick = 1; } 30..=33 => self.toggle_mode(Mode::ALL[w - 30]), n if n < 10 => {} n => self.open_prefs(n - 10) },
                         clip::ALT => self.alt_key(w == 1),
                         TEST_BYE => { self.sham = (w != 0).then_some(w as isize); if l == 1 { self.bye.cover(); } }
                         TEST_TOGGLE => {
@@ -2000,6 +2142,23 @@ impl Lumen {
                         }
                         _ => {}
                     }
+                } else if self.view.as_ref().is_some_and(|v| v.h == h && !v.closing) {
+                    let v = self.view.as_mut().unwrap();
+                    let (px, py) = (x * self.g.s, y * self.g.s);
+                    match m {
+                        WM_ACTIVATE if w & 0xffff == 0 => self.lose_view(),
+                        WM_MOUSEMOVE => v.hover(&self.g, px, py),
+                        WM_LBUTTONUP => match v.click(&self.g, px, py) { Some(Ok(k)) => self.leave_view(Some(k)), Some(Err(k)) => self.view_close(k), None => self.leave_view(None) },
+                        WM_MBUTTONUP => if let Some(Ok(k)) = v.click(&self.g, px, py) { self.view_close(k); },
+                        WM_KEYDOWN => match VIRTUAL_KEY(w as u16) {
+                            VK_ESCAPE => self.leave_view(None),
+                            VK_RETURN | VK_SPACE => { let k = v.chosen(); self.leave_view(k) }
+                            VK_DELETE => if let Some(k) = v.chosen() { self.view_close(k); },
+                            VK_LEFT => v.arrow(&self.g, -1, 0), VK_RIGHT | VK_TAB => v.arrow(&self.g, 1, 0), VK_UP => v.arrow(&self.g, 0, -1), VK_DOWN => v.arrow(&self.g, 0, 1),
+                            _ => {}
+                        },
+                        _ => {}
+                    }
                 } else if self.pad.as_ref().is_some_and(|p| p.h == h && !p.closing) {
                     let p = self.pad.as_mut().unwrap();
                     match m {
@@ -2082,8 +2241,9 @@ impl Lumen {
         if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.card.h; self.panel = None; self.g.trim(); unsafe { let _ = DestroyWindow(h); } } } }
         if let Some(p) = &mut self.pop {
             let h = p.card().h;
-            match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt), Pop::Clips(c) => c.step(&self.g, dt, &self.clips), Pop::Tasks(c) => c.step(&self.g, dt, &self.imgs), Pop::Bells(c) => c.step(&self.g, dt, &self.alarms), Pop::Prefs(c) => c.step(&self.g, dt, &self.cfg) } { Some(m) => moving |= m, None => { (self.pop, self.meter) = (None, None); self.g.trim(); unsafe { let _ = DestroyWindow(h); } } }
+            match match p { Pop::Control(c) => c.step(&self.g, dt), Pop::Cal(c) => c.step(&self.g, dt), Pop::Clips(c) => c.step(&self.g, dt, &self.clips), Pop::Tasks(c) => c.step(&self.g, dt, &self.imgs), Pop::Bells(c) => c.step(&self.g, dt, &self.alarms), Pop::Modes(c) => c.step(dt), Pop::Prefs(c) => c.step(&self.g, dt, &self.cfg) } { Some(m) => moving |= m, None => { (self.pop, self.meter) = (None, None); self.g.trim(); unsafe { let _ = DestroyWindow(h); } } }
         }
+        self.draw_modes();
         if let Some(k) = &mut self.menu { match k.step(&self.g, dt) { Some(m) => moving |= m, None => self.drop_menu() } }
         if let Some(b) = &mut self.banner { match b.step(&self.g, dt) { Some(m) => moving |= m, None => { let h = b.h; self.banner = None; unsafe { let _ = DestroyWindow(h); } } } }
         if let Some(p) = &mut self.pad { match p.step(dt) { Some(m) => moving |= m, None => {
@@ -2093,6 +2253,13 @@ impl Lumen {
             HURRY.store(false, std::sync::atomic::Ordering::Relaxed);
             unsafe { let _ = DestroyWindow(h); }
             let _ = self.req.send(Req::Apps);
+        } } }
+        if let Some(v) = &mut self.view { match v.step(dt) { Some(m) => moving |= m, None => {
+            let (h, hidden) = (v.h, v.picked.filter(|k| v.hidden(*k)));
+            self.view = None;
+            self.g.trim();
+            unsafe { let _ = DestroyWindow(h); }
+            if let Some(k) = hidden { self.bring_back(HWND(k as _)); }
         } } }
         self.busy = moving;
         moving

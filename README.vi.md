@@ -9,18 +9,20 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 - **Dock**: phóng to icon theo chuột, kéo thả để sắp xếp, tự ẩn khi làm việc và hiện lại khi đưa chuột xuống đáy màn hình.
 - **Hiệu ứng ẩn và mở lại**: cửa sổ bay vào icon của nó trên dock. Khi mở lại, hình chụp của cửa sổ bay ra ngay và che đến khi app vẽ xong. Hình chỉ nằm trong RAM, không ghi ra ổ đĩa.
 - **Tắt app chậm và êm**: cửa sổ bạn đóng bằng nút X, Alt+F4 hoặc từ dock sẽ chìm xuống một chút rồi tan dần trong 0,6 giây. Phần ghép hình của Windows tự chạy chuyển động này nên app bận cũng không làm nó khựng. Tắt được trong mục Hiệu ứng.
+- **Toàn cảnh cửa sổ**: Win+Tab, hoặc menu mặt trăng, cho mọi cửa sổ bay ra thành một lưới, hình trong đó vẫn đang chạy. Bấm hoặc dùng phím mũi tên và Enter để chuyển tới, Delete để đóng, Esc để thoát. Muốn dùng bản của Windows thì tắt trong mục Hiệu ứng.
 - **Theo Hz của màn hình**: chuyển động cùng tốc độ trên màn hình 60, 120, 144 hay 165 Hz.
 - **Thanh menu**: tên app đang mở, RAM, CPU, clipboard, báo thức, âm lượng, mạng, pin, giờ. Ẩn hiện từng mục tuỳ ý.
 - **Dynamic Island**: hiện ở giữa thanh menu khi có nhạc, kèm bìa và sóng nhạc theo màu bìa. Bấm vào để lùi bài, tạm dừng, qua bài.
 - **Chế độ**, bấm một lần trong menu mặt trăng. *Xem phim*: màn hình không tắt, không thông báo, thanh menu và đảo lùi lại. *Chơi game*: thêm việc cho mọi hiệu ứng nghỉ, dọn RAM một lần rồi để yên cho game. *Học bài*: học 25 phút, nghỉ 5 phút, cứ bốn hiệp có một lần nghỉ dài; đảo đếm ngược và thông báo chỉ hiện lúc nghỉ. Tắt đi, hoặc sau tối đa sáu tiếng, mọi thứ trở lại như cũ.
 - **Chế độ tự bật**: mở game thì tự vào *Chơi game*, xem phim toàn màn hình thì tự vào *Xem phim*, thoát ra thì tự tắt. *Chơi game* còn đóng các app không liên quan, giống như bạn bấm nút X, rồi mở lại ở dạng thu nhỏ khi chơi xong. Không gỡ cài đặt gì cả. Trình duyệt, trình soạn thảo, Office, launcher, app gọi thoại và app bạn đã giữ khỏi dọn RAM không bao giờ bị đóng. *Xem phim* đổi màn hình sang tông ấm như rạp rồi trả lại đúng màu cũ. Nếu Lumen nhận nhầm, bấm chuột phải app trên dock và chọn hoặc bỏ chọn *Đây là game*. Từng phần bật tắt được trong Cài đặt, mục Chế độ.
+- **Bảng Chế độ và thống kê** trong menu mặt trăng: chỉnh tay màu phim (ấm, đậm, sáng cảnh tối) và thấy ngay trên màn hình, hẹn 30 đến 120 phút thì dừng phim rồi tắt màn hình, xem mỗi ngày đã học bao lâu so với mục tiêu và mỗi game chơi bao lâu trong 7 ngày. Các con số chỉ nằm trên máy bạn, giữ 60 ngày.
 - **Trợ lý Lumen** ngay trong ô tìm app, dùng key xKiro của bạn. Tả app cần tìm ("app chỉnh ảnh") là nó chỉ ra app có trên máy; hỏi một câu là có câu trả lời tại chỗ. Dán ảnh bằng Ctrl+V hoặc chụp một vùng màn hình để hỏi về ảnh. Câu cần tin mới thì nó tra web và ghi nguồn, còn *Cần thêm thông tin* mở Google với đúng câu đó. Bấm Tab để hỏi.
 - **Tập trung**: 30 phút không có thông báo của Windows, đếm ngược ngay trên đảo. Hết giờ thông báo tự bật lại, kể cả khi Lumen bị lỗi giữa chừng. Báo thức của bạn vẫn reo. App tự vẽ thông báo riêng thì không chặn được.
 - **Clipboard**: Win+V mở lịch sử chữ, ảnh, liên kết và tệp. Tìm không cần dấu, ghim, bấm để dán. Bỏ qua mật khẩu mà app đánh dấu riêng tư. Lịch sử lưu trên máy có mã hoá.
 - **Tác vụ**: CPU và RAM của từng app, đóng, tắt hẳn hoặc dọn riêng.
 - **Nhiệt độ và tốc độ quạt**: bấm CPU để xem. Nhiệt độ lấy từ cảm biến của bo mạch qua Windows, card đồ hoạ rời thì qua driver của nó. Quạt tự đọc được trên laptop ASUS. Có sẵn đường đọc cho máy HP dòng doanh nghiệp, Dell có cài Dell Command Monitor, và mọi máy đang chạy LibreHardwareMonitor hoặc OpenHardwareMonitor, nhưng mới thử thật trên ASUS. Máy nào không cho đọc thì mục này không hiện.
 - **Báo thức, nhắc hẹn, đếm ngược**: gõ một câu như "mai 9h họp nhóm" hay "20 phút nữa lấy đồ". Máy tắt thì không reo được, Lumen báo lại khi máy mở.
-- **Bảng cài đặt**: bảy trang, đổi gì thấy ngay.
+- **Bảng cài đặt**: chín trang, đổi gì thấy ngay.
 - **Hai ngôn ngữ**: tiếng Việt và tiếng Anh, đổi ngay trong Cài đặt, mục Chung. Ô báo thức hiểu cả hai.
 - **Menu mặt trăng**: tác vụ, báo thức, clipboard, cài đặt, khoá và tắt máy trong một bảng gọn.
 - **Control Center**: Wi-Fi, Bluetooth, nền tối, nhạc đang phát, độ sáng, âm lượng và pin trong một bảng. Bấm Wi-Fi hoặc Bluetooth, ô nở ra thành danh sách mạng, thiết bị.
@@ -78,6 +80,8 @@ cargo build --release
 | `habit.rs`, `ai.rs` | đếm app hay dùng, nhóm AI |
 | `sense.rs`, `color.rs` | nhận loại app, màu màn hình khi xem phim |
 | `ask.rs`, `help.rs` | trợ lý: hỏi đáp, ô hiển thị |
+| `view.rs` | toàn cảnh cửa sổ |
+| `modes.rs`, `times.rs` | bảng chế độ, đếm giờ học và giờ chơi |
 | `dock.rs`, `bar.rs`, `pad.rs`, `panel.rs` | dock, thanh menu, Launchpad, thẻ bộ nhớ |
 | `card.rs`, `control.rs`, `calendar.rs` | khung chung của các bảng, Control Center, lịch âm dương |
 | `clip.rs`, `clips.rs` | lịch sử clipboard và bảng của nó |

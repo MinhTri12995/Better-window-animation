@@ -4,7 +4,7 @@ use windows::{core::*, Win32::Foundation::HWND};
 
 const RED: Rgba = [0.90, 0.28, 0.26, 1.0];
 const HOME: f32 = 288.0;
-const RULE: f32 = 311.0;
+const RULE: f32 = 391.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Look { Tile(Rgba), Line(Rgba), Mode(Rgba, bool), Round, Plain(bool), Rule }
@@ -28,7 +28,7 @@ pub fn home(on: Option<(crate::focus::Mode, String)>) -> (Vec<Item>, f32, f32) {
     for (n, (id, glyph, text, k)) in [(41, "\u{E9D9}", tr("Tác vụ", "Tasks"), [0.24, 0.55, 1.0, 1.0]), (47, "\u{EA8F}", tr("Báo thức", "Alarms"), [0.95, 0.36, 0.34, 1.0]), (48, "\u{F0E3}", "Clipboard", [0.95, 0.60, 0.18, 1.0])].into_iter().enumerate() {
         l.push(Item { id, look: Look::Tile(k), glyph, text: text.into(), at: [12.0 + n as f32 * (w + 8.0), 12.0, w, 80.0] });
     }
-    for (n, (id, glyph, text, k)) in [(29, "\u{E713}", tr("Cài đặt Lumen", "Lumen settings"), [0.52, 0.42, 0.98, 1.0]), (40, "\u{E770}", tr("Cài đặt Windows", "Windows settings"), [0.18, 0.60, 0.86, 1.0]), (25, "\u{E70E}", tr("Khay của Windows", "Windows tray"), [0.45, 0.47, 0.52, 1.0])].into_iter().enumerate() {
+    for (n, (id, glyph, text, k)) in [(49, "\u{E7C4}", tr("Toàn cảnh cửa sổ", "All windows"), [0.20, 0.68, 0.56, 1.0]), (50, "\u{E9D2}", tr("Chế độ và thống kê", "Modes and statistics"), [0.90, 0.42, 0.30, 1.0]), (29, "\u{E713}", tr("Cài đặt Lumen", "Lumen settings"), [0.52, 0.42, 0.98, 1.0]), (40, "\u{E770}", tr("Cài đặt Windows", "Windows settings"), [0.18, 0.60, 0.86, 1.0]), (25, "\u{E70E}", tr("Khay của Windows", "Windows tray"), [0.45, 0.47, 0.52, 1.0])].into_iter().enumerate() {
         l.push(Item { id, look: Look::Line(k), glyph, text: text.into(), at: [8.0, 184.0 + n as f32 * 40.0, HOME - 16.0, 38.0] });
     }
     let w = (HOME - 16.0) / 4.0;

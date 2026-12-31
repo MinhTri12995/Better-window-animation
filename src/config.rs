@@ -51,6 +51,8 @@ pub struct Config {
     pub study: u32,
     /// Asks the AI what the running apps are, and which colours suit a film.
     pub sense: bool,
+    /// Win+Tab opens Lumen's overview of all windows.
+    pub win_tab: bool,
     /// The assistant in the search field; it sends something only when asked.
     pub helper: bool,
     /// Modes come and go by themselves.
@@ -59,6 +61,13 @@ pub struct Config {
     pub tidy: bool,
     /// Colours of a cinema while a film runs.
     pub color: bool,
+    /// Film colours chosen by hand, in percent; otherwise Lumen or the AI picks them.
+    pub film_own: bool,
+    pub film_warm: u32,
+    pub film_deep: u32,
+    pub film_lift: u32,
+    /// Minutes someone wants to study in a day.
+    pub goal: u32,
     pub icon: f32,
     pub zoom: f32,
     pub pins: Option<Vec<Pin>>,
@@ -67,7 +76,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config { magnify: true, genie: true, autohide: true, ram_auto: true, ram_threshold: 88,
-                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, lang: String::new(), sound: true, ring: 0, snooze: 5, bye: true, order: 0, habits: true, ai_url: crate::ai::URL.into(), ai_model: crate::ai::MODEL.into(), island: true, focus: 30, study: 25, sense: false, helper: true, auto: true, tidy: true, color: true, icon: 40.0, zoom: 1.6, pins: None }
+                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, lang: String::new(), sound: true, ring: 0, snooze: 5, bye: true, order: 0, habits: true, ai_url: crate::ai::URL.into(), ai_model: crate::ai::MODEL.into(), island: true, focus: 30, study: 25, film_own: false, film_warm: 35, film_deep: 30, film_lift: 0, goal: 120, sense: false, win_tab: true, helper: true, auto: true, tidy: true, color: true, icon: 40.0, zoom: 1.6, pins: None }
     }
 }
 
@@ -125,8 +134,13 @@ impl Config {
                 "ai_url" => c.ai_url = v.into(),
                 "ai_model" => c.ai_model = v.into(),
                 "island" => c.island = b,
+                "film_own" => c.film_own = b,
+                "film_warm" => if let Ok(n) = v.parse::<u32>() { c.film_warm = n.min(100) },
+                "film_deep" => if let Ok(n) = v.parse::<u32>() { c.film_deep = n.min(100) },
+                "film_lift" => if let Ok(n) = v.parse::<u32>() { c.film_lift = n.min(100) },
+                "goal" => if let Ok(n) = v.parse::<u32>() { c.goal = n.clamp(15, 720) },
                 "study" => if let Ok(n) = v.parse::<u32>() { c.study = n.clamp(10, 120) },
-                "sense" => c.sense = b, "helper" => c.helper = b, "auto" => c.auto = b, "tidy" => c.tidy = b, "color" => c.color = b,
+                "sense" => c.sense = b, "helper" => c.helper = b, "win_tab" => c.win_tab = b, "auto" => c.auto = b, "tidy" => c.tidy = b, "color" => c.color = b,
                 "focus" => if let Ok(n) = v.parse::<u32>() { c.focus = n.clamp(5, 240) },
                 "icon" => if let Ok(n) = v.parse::<f32>() { c.icon = n.clamp(24.0, 72.0) },
                 "zoom" => if let Ok(n) = v.parse::<f32>() { c.zoom = n.clamp(1.0, 2.2) },
@@ -147,7 +161,7 @@ impl Config {
         let mut s = format!(
             "# Lumen\nmagnify = {}\ngenie = {}\nautohide = {}\nram_auto = {}\nram_threshold = {}\nram_cooldown_s = {}\nlean = {}\nwin_v = {}\nicon = {}\nzoom = {}\n",
             self.magnify, self.genie, self.autohide, self.ram_auto, self.ram_threshold, self.ram_cooldown_s, self.lean, self.win_v, self.icon, self.zoom);
-        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nlang = {}\nsound = {}\nring = {}\nsnooze = {}\nbye = {}\norder = {}\nhabits = {}\nai_url = {}\nai_model = {}\nisland = {}\nfocus = {}\nstudy = {}\nsense = {}\nhelper = {}\nauto = {}\ntidy = {}\ncolor = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.lang, self.sound, self.ring, self.snooze, self.bye, self.order, self.habits, self.ai_url, self.ai_model, self.island, self.focus, self.study, self.sense, self.helper, self.auto, self.tidy, self.color);
+        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nlang = {}\nsound = {}\nring = {}\nsnooze = {}\nbye = {}\norder = {}\nhabits = {}\nai_url = {}\nai_model = {}\nisland = {}\nfocus = {}\nstudy = {}\nsense = {}\nhelper = {}\nwin_tab = {}\nauto = {}\ntidy = {}\ncolor = {}\nfilm_own = {}\nfilm_warm = {}\nfilm_deep = {}\nfilm_lift = {}\ngoal = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.lang, self.sound, self.ring, self.snooze, self.bye, self.order, self.habits, self.ai_url, self.ai_model, self.island, self.focus, self.study, self.sense, self.helper, self.win_tab, self.auto, self.tidy, self.color, self.film_own, self.film_warm, self.film_deep, self.film_lift, self.goal);
         for k in &self.ram_keep { s += &format!("ram_keep = {k}\n"); }
         if let Some(pins) = &self.pins {
             s += "pins = set\n";

@@ -24,7 +24,7 @@ pub const FOCUS: [u32; 4] = [15, 30, 45, 60];
 const STUDY: [u32; 2] = [25, 50];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Study, Switching, Sense, Helper, Tidy, Color, Start, Lang, Tray, File, Reset, Quit }
+pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Study, Switching, Sense, Helper, WinTab, Tidy, Color, Start, Lang, Tray, File, Reset, Quit }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ctl { Switch(bool), Slide { v: f32, lo: f32, hi: f32, step: f32, show: String }, Pick(usize, Vec<String>), Button(&'static str) }
 pub struct Row { pub key: Key, pub name: &'static str, pub about: String, pub ctl: Ctl }
@@ -44,6 +44,7 @@ pub fn rows(page: usize, c: &Config, start: bool) -> Vec<Row> {
             bar(Show::Gb, tr("Số GB cạnh phần trăm RAM", "Gigabytes beside the RAM percentage"), tr("Tắt cho gọn hơn", "Turn off for a tidier bar")), bar(Show::Clip, tr("Nút clipboard", "Clipboard button"), tr("Win+V vẫn mở được khi tắt", "Win+V works without it")), bar(Show::Bell, tr("Nút báo thức", "Alarm button"), tr("Hiện cả giờ sắp reo và đếm ngược", "Shows the next alarm and running timer")), bar(Show::Pct, tr("Phần trăm pin", "Battery percentage"), tr("Tắt thì chỉ còn hình cục pin", "Off leaves just the battery icon"))],
         2 => vec![r(Key::Genie, tr("Bay vào dock khi thu nhỏ", "Fly into the dock when minimized"), tr("Và bay ra khi mở lại", "And back out when restored"), Ctl::Switch(c.genie)),
             r(Key::Bye, tr("Tắt app chậm và êm", "Slow, soft closing"), tr("Cửa sổ thu lại rồi tan dần khi bấm nút X", "A window sinks back and dissolves when you click its X"), Ctl::Switch(c.bye)),
+            r(Key::WinTab, tr("Win+Tab mở toàn cảnh cửa sổ", "Win+Tab shows all windows"), tr("Tắt để dùng bản của Windows", "Turn off to use the one of Windows"), Ctl::Switch(c.win_tab)),
             r(Key::Island, "Dynamic Island", tr("Hiện ở giữa thanh menu khi có nhạc", "In the middle of the menu bar while music plays"), Ctl::Switch(c.island)),
             r(Key::Pace, tr("Nhịp chuyển động", "Pace"), tr("Áp dụng cho mọi hiệu ứng của Lumen", "For everything that moves in Lumen"), pick(Some(c.pace as usize), &[tr("Êm", "Calm"), tr("Vừa", "Normal"), tr("Nhanh", "Quick")]))],
         3 => vec![r(Key::Auto, tr("Tự dọn RAM", "Clean memory automatically"), tr("Bỏ qua app đang mở và app đang chạy việc", "Skips the app in front and busy ones"), Ctl::Switch(c.ram_auto)),
@@ -83,7 +84,7 @@ pub fn set(c: &mut Config, k: Key, v: f32) -> bool {
         Key::Bar(m) => if b { c.bar |= m } else { c.bar &= !m },
         Key::Genie => c.genie = b, Key::Pace => c.pace = v as u8, Key::Auto => c.ram_auto = b, Key::Limit => c.ram_threshold = v as u32, Key::Pause => c.ram_cooldown_s = v as u64 * 60, Key::Lean => c.lean = b,
         Key::Forget => c.ram_keep.clear(), Key::WinV => c.win_v = b, Key::Pics => c.clip_pics = b, Key::Keep => c.clip_keep = KEEPS[(v as usize).min(3)],
-        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Switching => c.auto = b, Key::Sense => c.sense = b, Key::Helper => c.helper = b, Key::Tidy => c.tidy = b, Key::Color => c.color = b, Key::Study => c.study = STUDY[(v as usize).min(1)], Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
+        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Switching => c.auto = b, Key::Sense => c.sense = b, Key::Helper => c.helper = b, Key::WinTab => c.win_tab = b, Key::Tidy => c.tidy = b, Key::Color => c.color = b, Key::Study => c.study = STUDY[(v as usize).min(1)], Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
         Key::Sound => c.sound = b, Key::Ring => c.ring = v as u8, Key::Snooze => c.snooze = SNOOZE[(v as usize).min(3)],
         Key::Lang => c.lang = if b { "en" } else { "vi" }.into(),
         Key::Reset => *c = Config { ai_url: c.ai_url.clone(), ai_model: c.ai_model.clone(), lang: c.lang.clone(), pins: c.pins.clone(), ..Config::default() },
