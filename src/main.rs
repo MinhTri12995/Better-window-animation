@@ -156,7 +156,7 @@ struct Lumen {
     cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
     island: island::Island, isle_v: HWND, isle_in: HWND, isle: Option<[f32; 4]>, music: Option<Sender<music::Ask>>, focus: Option<focus::Focus>,
-    dock: Dock, bar: Bar, pad: Option<Pad>, view: Option<view::View>, times: times::Times, film_end: Option<u64>, film_pick: usize, taste: Option<Instant>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>, Instant)>, down: Option<(HWND, Option<Receiver<()>>, Instant)>, busy: bool, near: bool, kinds: sense::Kinds, sensing: Option<(Instant, u64)>, auto: Option<Auto>, hush: Option<u32>, seen_for: u8, closing: Option<(Vec<(HWND, App)>, u8)>, closed: Vec<App>, watched: Option<(String, Instant)>, put_off: u8,
+    dock: Dock, bar: Bar, pad: Option<Pad>, view: Option<view::View>, times: times::Times, film_end: Option<u64>, film_told: bool, film_pick: usize, taste: Option<Instant>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>, Instant)>, down: Option<(HWND, Option<Receiver<()>>, Instant)>, busy: bool, near: bool, kinds: sense::Kinds, sensing: Option<(Instant, u64)>, auto: Option<Auto>, hush: Option<(u32, Mode)>, seen_for: u8, closing: Option<(Vec<(HWND, App)>, u8)>, closed: Vec<App>, watched: Option<(String, Instant)>, put_off: u8,
     /// The picture of the hidden window the cursor is over, ready to fly.
     pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
     clips: Vec<clip::Clip>, clip_tx: Sender<clip::Ask>, back: HWND,
@@ -213,7 +213,7 @@ impl Lumen {
             let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(main);
             clip::listen(main);
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, view: None, times: times::Times::load(), film_end: None, film_pick: 0, taste: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, down: None, busy: false, near: false, kinds: sense::Kinds::load(), sensing: None, auto: None, hush: None, seen_for: 0, closing: None, closed: vec![], watched: None, put_off: 0, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, view: None, times: times::Times::load(), film_end: None, film_told: false, film_pick: 0, taste: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, down: None, busy: false, near: false, kinds: sense::Kinds::load(), sensing: None, auto: None, hush: None, seen_for: 0, closing: None, closed: vec![], watched: None, put_off: 0, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -819,7 +819,7 @@ impl Lumen {
                 self.cfg.film_own = !self.cfg.film_own;
                 if self.cfg.film_own { self.try_colors(); } else { self.taste = None; if self.mode() == Some(focus::Mode::Film) { self.watched = None; self.paint_film(); } else { color::show(None); } }
             }
-            End(n) => { let n = n.min(4); self.film_pick = n; self.film_end = (n > 0).then(|| focus::now() + modes::ENDS[n] as u64 * 60); }
+            End(n) => { let n = n.min(4); self.film_told = false; self.film_pick = n; self.film_end = (n > 0).then(|| focus::now() + modes::ENDS[n] as u64 * 60); }
             Goal(d) => self.cfg.goal = (self.cfg.goal as i32 + d).clamp(15, 720) as u32,
         }
         if done && !matches!(a, Mode(_) | End(_)) { self.cfg.save(); }
@@ -846,7 +846,8 @@ impl Lumen {
         if self.taste.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) && !matches!(&self.pop, Some(Pop::Modes(c)) if c.drag.is_some()) { self.taste = None; if self.mode() != Some(Mode::Film) { color::show(None); } }
         if let Some(e) = self.film_end {
             let left = e as i64 - focus::now() as i64;
-            if left == 60 { self.island.say(tr("Phim tắt sau 1 phút", "The film ends in 1 minute").into(), tr("Muốn xem tiếp thì mở Chế độ để hẹn lại", "Open Modes for more time").into()); }
+            // a second can be left out, so not only at exactly sixty
+            if (1..=60).contains(&left) && !std::mem::replace(&mut self.film_told, true) { self.island.say(tr("Phim tắt sau 1 phút", "The film ends in 1 minute").into(), tr("Muốn xem tiếp thì mở Chế độ để hẹn lại", "Open Modes for more time").into()); }
             if left <= 0 { self.end_film(left > -300); }
         }
         if let Some(Pop::Modes(c)) = &mut self.pop { c.dirty = true; }
@@ -892,7 +893,7 @@ impl Lumen {
         if self.watched.is_none() { color::show(Some(color::usual(night))); }
         let title = sys::title_of(self.front);
         self.watched = Some((title.clone(), Instant::now()));
-        if !self.cfg.sense || title.trim().is_empty() || guard::window(self.front) { return; }
+        if !self.cfg.sense || title.trim().is_empty() || guard::shown(self.front) || self.app(self.front).is_some_and(|a| guard::is(&a)) { return; }
         let (out, url, model) = (self.out.clone(), self.cfg.ai_url.clone(), self.cfg.ai_model.clone());
         sys::spawn("ai", move || out.send(Res::Look(sense::look(&url, &model, &title, night))));
     }
@@ -939,14 +940,14 @@ impl Lumen {
         let kind = self.kinds.of(&a, &path);
         if self.cfg.sense && self.tick.is_multiple_of(5) && ai::has_key() && self.sensing.is_none_or(|s| s.0.elapsed().as_secs() > s.1) { self.ask_kinds(); }
         // someone who switched it off by hand does not want it back for the same program
-        if self.hush.is_some_and(|p| p != pid && (sys::proc_path(p).is_none() || !self.full)) { self.hush = None; }
+        if self.hush.is_some_and(|(p, m)| forgets(m, p == pid, self.full, || sys::proc_path(p).is_some())) { self.hush = None; }
         let want = match kind {
             Some(sense::Kind::Game) => Some(Mode::Game),
             Some(sense::Kind::Film) if self.full => Some(Mode::Film),
             _ if self.full && sense::browser(&a) && self.island.plays() => Some(Mode::Film),
             _ => None,
         };
-        let Some(m) = want.filter(|_| self.cfg.auto && self.focus.is_none() && self.auto.is_none() && self.hush != Some(pid)) else { self.seen_for = 0; return };
+        let Some(m) = want.filter(|_| self.cfg.auto && self.focus.is_none() && self.auto.is_none() && self.hush.is_none_or(|x| x.0 != pid)) else { self.seen_for = 0; return };
         self.seen_for += 1;
         if self.seen_for >= 3 { self.seen_for = 0; self.auto = Some(Auto { mode: m, pid, gone: 0 }); self.begin(m); }
     }
@@ -974,7 +975,7 @@ impl Lumen {
         let l = std::mem::take(&mut self.closed);
         if !l.is_empty() { sys::spawn("job", move || { crate::sys::com(); for a in l { sys::open_low(&a.launch); std::thread::sleep(Duration::from_millis(700)); } }); }
     }
-    fn end_focus(&mut self) { if self.auto.take().is_some_and(|a| a.gone == 0) { self.hush = Some(sys::pid_of(self.front)); } self.put_back(); if let Some(f) = self.focus.take() { sys::spawn("job", move || { crate::sys::com(); f.stop(); }); } self.island.quiet(None); self.wear(); }
+    fn end_focus(&mut self) { if let Some(a) = self.auto.take().filter(|a| a.gone == 0) { self.hush = Some((a.pid, a.mode)); } self.put_back(); if let Some(f) = self.focus.take() { sys::spawn("job", move || { crate::sys::com(); f.stop(); }); } self.island.quiet(None); self.wear(); }
     fn mode(&self) -> Option<Mode> { self.focus.as_ref().map(|f| f.mode) }
     /// Effects rest while something fills the screen, and in a game.
     fn plain(&self) -> bool { self.full || self.mode() == Some(Mode::Game) }
@@ -2254,6 +2255,7 @@ impl Lumen {
             self.pad = None;
             if let Some(s) = &mut self.snip { if !s.1 { s.1 = true; sys::open("ms-screenclip:", ""); } }
             HURRY.store(false, std::sync::atomic::Ordering::Relaxed);
+            self.g.trim();
             unsafe { let _ = DestroyWindow(h); }
             let _ = self.req.send(Req::Apps);
         } } }
@@ -2268,6 +2270,10 @@ impl Lumen {
         moving
     }
 }
+
+/// Whether a mode that was switched off by hand may come by itself again. A game is spared until it ends, however often one leaves it;
+/// a film in a browser only until something else is in front, as the browser itself never ends.
+fn forgets(m: Mode, front: bool, full: bool, runs: impl Fn() -> bool) -> bool { !front && (m == Mode::Film && !full || !runs()) }
 
 /// A mode that came by itself, for which program, and for how many seconds that has been away.
 struct Auto { mode: Mode, pid: u32, gone: u8 }
@@ -2471,5 +2477,16 @@ fn main() {
             if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).args(["--again", &(n + 1).to_string()]).spawn(); }
         }
         std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod mode_tests {
+    use super::*;
+    #[test]
+    fn a_game_mode_switched_off_stays_off_while_the_game_runs() {
+        assert!(!forgets(Mode::Game, false, false, || true) && !forgets(Mode::Game, true, true, || true));
+        assert!(forgets(Mode::Game, false, false, || false));
+        assert!(forgets(Mode::Film, false, false, || true) && !forgets(Mode::Film, true, false, || true));
     }
 }

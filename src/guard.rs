@@ -42,11 +42,12 @@ pub fn program(file: &str) -> bool { said(&format!("exe:{file}")).unwrap_or_else
 fn titled(t: &str) -> bool { let t = sys::fold(t); TITLES.iter().any(|n| t.contains(n)) }
 
 /// Nothing of this window may be kept or sent. A window that forbids being filmed says so itself.
-pub fn window(h: HWND) -> bool {
+pub fn window(h: HWND) -> bool { shown(h) || sys::app_of(h).is_some_and(|a| is(&a)) }
+/// The quick part of it: what the window itself and the name of its program tell.
+pub fn shown(h: HWND) -> bool {
     let mut a = 0;
     if unsafe { GetWindowDisplayAffinity(h, &mut a) }.is_ok() && a != 0 { return true; }
-    if owner(h) || titled(&sys::title_of(h)) { return true; }
-    sys::app_of(h).is_some_and(|a| is(&a))
+    owner(h) || titled(&sys::title_of(h))
 }
 /// The program a window belongs to; for whatever put something on the clipboard.
 pub fn owner(h: HWND) -> bool { !h.is_invalid() && sys::proc_path(sys::pid_of(h)).is_some_and(|p| program(&sys::file_name(&p))) }
