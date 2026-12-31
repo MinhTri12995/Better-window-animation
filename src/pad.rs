@@ -17,11 +17,11 @@ pub struct Plan { pub order: u8, pub ranks: Vec<f32>, pub groups: Groups }
 
 type Section = (String, Vec<usize>);
 
-struct Cell { app: App, key: String, v: ContainerVisual, icon: SpriteVisual, loaded: bool }
+struct Cell { app: App, key: String, v: ContainerVisual, label: SpriteVisual, icon: SpriteVisual, loaded: bool }
 
 pub struct Pad {
-    pub h: HWND, _t: DesktopWindowTarget, body: ContainerVisual, grid: ContainerVisual, mark: SpriteVisual, field: CompositionDrawingSurface,
-    cells: Vec<Cell>, pub query: String, found: Vec<usize>, at: Vec<(f32, f32)>, high: f32, heads: ContainerVisual, tabs: CompositionDrawingSurface, remark: SpriteVisual, plan: Plan, over: Option<usize>, glide: ImplicitAnimationCollection, sel: usize, cols: usize, w: f32, hgt: f32,
+    pub h: HWND, _t: DesktopWindowTarget, root: ContainerVisual, fades: Vec<Visual>, body: ContainerVisual, grid: ContainerVisual, mark: SpriteVisual, field: CompositionDrawingSurface,
+    cells: Vec<Cell>, pub query: String, found: Vec<usize>, at: Vec<(f32, f32)>, high: f32, heads: ContainerVisual, tabs: CompositionDrawingSurface, remark: SpriteVisual, plan: Plan, over: Option<usize>, plays: Option<bool>, glide: ImplicitAnimationCollection, sel: usize, cols: usize, w: f32, hgt: f32,
     t: f32, pub closing: bool, scroll: f32, to: f32,
 }
 
@@ -69,6 +69,8 @@ impl Pad {
         let c = &g.comp;
         let body = c.CreateContainerVisual()?;
         let (glass, _) = g.glass(w, hgt, 0.0)?;
+        // it fills the screen, there is nothing to cut off
+        glass.SetClip(None)?;
         let tint = c.CreateSpriteVisual()?;
         tint.SetSize(v2(w, hgt))?;
         tint.SetBrush(&c.CreateColorBrushWithColor(windows::UI::Color { A: 105, R: 10, G: 10, B: 18 })?)?;
@@ -110,7 +112,8 @@ impl Pad {
         body.Children()?.InsertAtTop(&view)?;
         body.Children()?.InsertAtTop(&fv)?;
         body.SetCenterPoint(v3(w / 2.0, hgt / 2.0))?;
-        let mut p = Pad { h, _t: t, body, grid, mark, field, cells: vec![], query: String::new(), found: vec![], at: vec![], high: 0.0, heads, tabs, remark, plan, over: None, glide, sel: 0, cols: ((w * 0.86 / CELL_W) as usize).clamp(3, 9), w, hgt, t: 0.0, closing: false, scroll: 0.0, to: 0.0 };
+        let fades = vec![glass.cast()?, tint.cast()?, tv.cast()?, fv.cast()?, remark.cast()?, mark.cast()?];
+        let mut p = Pad { h, _t: t, root, fades, body, grid, mark, field, cells: vec![], query: String::new(), found: vec![], at: vec![], high: 0.0, heads, tabs, remark, plan, over: None, plays: None, glide, sel: 0, cols: ((w * 0.86 / CELL_W) as usize).clamp(3, 9), w, hgt, t: 0.0, closing: false, scroll: 0.0, to: 0.0 };
         for a in apps {
             let v = c.CreateContainerVisual()?;
             let label = g.sprite(CELL_W - 12.0, 20.0, |c| c.text(&a.name, 0.0, 0.0, CELL_W - 12.0, 19.0, 12.5, 500, Align::Center, white(0.96)))?;
@@ -120,7 +123,7 @@ impl Pad {
             v.Children()?.InsertAtTop(&label)?;
             v.Children()?.InsertAtTop(&icon)?;
             p.grid.Children()?.InsertAtTop(&v)?;
-            p.cells.push(Cell { app: a.clone(), key: fold(&a.name), v, icon, loaded: false });
+            p.cells.push(Cell { app: a.clone(), key: fold(&a.name), v, label, icon, loaded: false });
         }
         for (l, im) in imgs { p.set_icon(g, l, im); }
         p.filter(g);
@@ -237,6 +240,22 @@ impl Pad {
         if let Some(n) = self.at(x, y) { if n != self.sel { self.select(n); } }
     }
     pub fn app(&self, n: usize) -> Option<App> { self.found.get(n).map(|&i| self.cells[i].app.clone()) }
+    fn play(&self, to: f32) -> Result<()> {
+        let mut t = self.t;
+        let [k, a] = crate::motion::ahead([1.10 - 0.10 * t, t], |dt| { t = near(t, to, dt); ([1.10 - 0.10 * t, t], t != to) });
+        let v: Visual = self.body.cast()?;
+        Gfx::play(&v, "Scale.X", &k)?;
+        Gfx::play(&v, "Scale.Y", &k)?;
+        // each piece fades by itself: fading the whole would have the graphics chip draw a second full screen for every picture
+        let mut all = self.fades.clone();
+        for v in self.heads.Children()? { all.push(v); }
+        for (&i, at) in self.found.iter().zip(&self.at) {
+            let y = at.1 - self.scroll;
+            if y > -CELL_H && y < self.hgt - TOP { all.push(self.cells[i].label.cast()?); all.push(self.cells[i].icon.cast()?); }
+        }
+        for v in &all { Gfx::play(v, "Opacity", &a)?; }
+        self.root.SetOpacity(1.0)
+    }
     pub fn chosen(&self) -> Option<App> { self.app(self.sel) }
 
     /// None once it has closed.
@@ -244,11 +263,8 @@ impl Pad {
         let to = if self.closing { 0.0 } else { 1.0 };
         let mut moving = false;
         if self.t != to {
-            self.t = to + (self.t - to) * (-13.0 * dt).exp();
-            if (self.t - to).abs() < 0.004 { self.t = to; }
-            let k = 1.10 - 0.10 * self.t;
-            let _ = self.body.SetScale(windows_numerics::Vector3 { x: k, y: k, z: 1.0 });
-            if let Ok(r) = self.body.Parent() { let _ = r.SetOpacity(self.t); }
+            if self.plays != Some(self.closing) { self.plays = Some(self.closing); let _ = self.play(to); }
+            self.t = near(self.t, to, dt);
             moving = true;
         } else if self.closing { return None; }
         if self.scroll != self.to {
@@ -260,6 +276,8 @@ impl Pad {
         Some(moving)
     }
 }
+
+fn near(t: f32, to: f32, dt: f32) -> f32 { let t = to + (t - to) * (-13.0 * dt).exp(); if (t - to).abs() < 0.004 { to } else { t } }
 
 /// From one app to the next; up and down go to the nearest row, also into another section.
 fn step_to(at: &[(f32, f32)], n: usize, dx: i32, dy: i32) -> usize {

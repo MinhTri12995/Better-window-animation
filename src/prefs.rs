@@ -21,9 +21,10 @@ pub const RINGS: [&str; 5] = ["Alarm01", "Alarm02", "Alarm03", "Alarm05", "Alarm
 pub const KEEPS: [u32; 4] = [50, 100, 200, 400];
 pub const SNOOZE: [u32; 4] = [5, 10, 15, 30];
 pub const FOCUS: [u32; 4] = [15, 30, 45, 60];
+const STUDY: [u32; 2] = [25, 50];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Start, Lang, Tray, File, Reset, Quit }
+pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Study, Start, Lang, Tray, File, Reset, Quit }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ctl { Switch(bool), Slide { v: f32, lo: f32, hi: f32, step: f32, show: String }, Pick(usize, Vec<String>), Button(&'static str) }
 pub struct Row { pub key: Key, pub name: &'static str, pub about: String, pub ctl: Ctl }
@@ -55,6 +56,7 @@ pub fn rows(page: usize, c: &Config, start: bool) -> Vec<Row> {
             r(Key::Wipe, tr("Xoá lịch sử", "Clear history"), tr("Mục đã ghim vẫn còn", "Pinned items stay"), Ctl::Button(tr("Xoá", "Clear")))],
         5 => vec![r(Key::Sound, tr("Âm thanh", "Sound"), tr("Tắt thì chỉ hiện thông báo", "Off shows the banner only"), Ctl::Switch(c.sound)), r(Key::Ring, tr("Chuông báo thức", "Alarm sound"), tr("Bấm để nghe thử", "Click to listen"), pick(Some(c.ring as usize), &["1", "2", "3", "4", "5"])),
             r(Key::Focus, tr("Tập trung trong", "Focus for"), tr("Phút, Windows không hiện thông báo", "Minutes without notifications of Windows"), pick(FOCUS.iter().position(|k| *k == c.focus), &["15", "30", "45", "60"])),
+            r(Key::Study, tr("Một hiệp học", "One round of study"), tr("Phút học và phút nghỉ", "Minutes of study and of rest"), pick(STUDY.iter().position(|k| *k == c.study), &["25 + 5", "50 + 10"])),
             r(Key::Snooze, tr("Nhắc lại sau", "Snooze for"), tr("Phút, khi bấm Nhắc lại", "Minutes, when you press Snooze"), pick(SNOOZE.iter().position(|k| *k == c.snooze), &["5", "10", "15", "30"])), r(Key::Bells, tr("Báo thức của bạn", "Your alarms"), tr("Thêm, sửa, tắt bớt", "Add, change, turn off"), Ctl::Button(tr("Mở", "Open")))],
         6 => vec![r(Key::Order, tr("Thứ tự trong màn hình app", "Order in Launchpad"), tr("Đổi được ngay cạnh ô tìm app", "Also beside its search field"), pick(Some(c.order as usize), &[tr("Dùng", "Use"), tr("Nhóm", "Group"), "A-Z"])),
             r(Key::Habits, tr("Ghi nhận app hay dùng", "Learn which apps you use"), tr("Đếm và lưu ngay trên máy này", "Counted and kept on this PC"), Ctl::Switch(c.habits)),
@@ -76,7 +78,7 @@ pub fn set(c: &mut Config, k: Key, v: f32) -> bool {
         Key::Bar(m) => if b { c.bar |= m } else { c.bar &= !m },
         Key::Genie => c.genie = b, Key::Pace => c.pace = v as u8, Key::Auto => c.ram_auto = b, Key::Limit => c.ram_threshold = v as u32, Key::Pause => c.ram_cooldown_s = v as u64 * 60, Key::Lean => c.lean = b,
         Key::Forget => c.ram_keep.clear(), Key::WinV => c.win_v = b, Key::Pics => c.clip_pics = b, Key::Keep => c.clip_keep = KEEPS[(v as usize).min(3)],
-        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
+        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Study => c.study = STUDY[(v as usize).min(1)], Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
         Key::Sound => c.sound = b, Key::Ring => c.ring = v as u8, Key::Snooze => c.snooze = SNOOZE[(v as usize).min(3)],
         Key::Lang => c.lang = if b { "en" } else { "vi" }.into(),
         Key::Reset => *c = Config { ai_url: c.ai_url.clone(), ai_model: c.ai_model.clone(), lang: c.lang.clone(), pins: c.pins.clone(), ..Config::default() },

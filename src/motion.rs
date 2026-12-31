@@ -23,6 +23,27 @@ impl Spring {
     }
 }
 
+thread_local!(static PACE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) });
+/// How fast everything moves, by the choice in the settings; below 1 is slower.
+pub fn pace() -> f32 { PACE.get() }
+pub fn set_pace(p: f32) { PACE.set(p); }
+
+/// Steps in a second of a movement that is worked out ahead.
+const FINE: f32 = 120.0;
+/// Works a movement out to its end, for the compositor to play: then nothing that keeps this program busy can hold it up.
+/// `f` moves on by the time given, returns the values, and false once it rests.
+pub fn ahead<const N: usize>(from: [f32; N], mut f: impl FnMut(f32) -> ([f32; N], bool)) -> [Vec<f32>; N] {
+    let mut l = from.map(|x| vec![x]);
+    for _ in 0..240 {
+        let (v, on) = f(1.0 / FINE);
+        for (l, x) in l.iter_mut().zip(v) { l.push(x); }
+        if !on { break; }
+    }
+    l
+}
+/// How long such a movement plays, at the chosen pace.
+pub fn lasts(l: &[f32]) -> f32 { (l.len() - 1) as f32 / FINE / pace() }
+
 /// Time until the next picture, from what really passed. The clock wobbles by some milliseconds, pictures do not:
 /// they come at whole multiples of the screen's period. Counting wobble as movement is what looks like trembling.
 pub fn frame_time(passed: f32, period: f32) -> f32 {
@@ -48,6 +69,12 @@ mod tests {
         while s.step(1.0, 1.0 / 144.0) { n += 1; top = top.max(s.x); assert!(n < 144, "still moving after a second"); }
         assert_eq!(s.x, 1.0);
         assert!(top > 1.0 && top < 1.02, "{top}");
+    }
+    #[test]
+    fn worked_out_ahead_it_ends_where_it_should() {
+        let mut s = Spring::new(0.0, 24.0, 0.8);
+        let [l] = ahead([0.0], |dt| { let on = s.step(1.0, dt); ([s.x], on) });
+        assert!(l[0] == 0.0 && *l.last().unwrap() == 1.0 && l.len() < 120 && lasts(&l) < 1.0);
     }
     #[test]
     fn frames_count_whole_periods() {

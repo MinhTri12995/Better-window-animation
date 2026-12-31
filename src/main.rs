@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
-use crate::lang::tr;
+use crate::{focus::Mode, lang::tr};
 mod bar; mod calendar; mod ai; mod alarm; mod bells; mod bye; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
 
 use bar::{Bar, Hit};
@@ -27,6 +27,33 @@ pub fn mark(what: &str) {
     let (mut t, mut f) = (0, 0);
     unsafe { let _ = QueryPerformanceCounter(&mut t); let _ = QueryPerformanceFrequency(&mut f); }
     if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(config::dir().join("marks.txt")) { let _ = writeln!(o, "{:.1} {what}", t as f64 * 1000.0 / f as f64); }
+}
+
+/// Notes what held up a picture, by the name of the step and in milliseconds, nothing else. Only while someone who
+/// looks for a hitch has put an empty `slow.txt` into the data folder.
+pub struct Laps { on: bool, from: Instant, l: Vec<(String, f32)>, out: String }
+thread_local!(static LAPS: RefCell<Laps> = RefCell::new(Laps { on: config::dir().join("slow.txt").exists(), from: Instant::now(), l: vec![], out: String::new() }));
+pub fn lap(what: impl FnOnce() -> String) {
+    LAPS.with_borrow_mut(|p| if p.on {
+        let ms = p.from.elapsed().as_secs_f32() * 1000.0;
+        if ms > 1.0 { p.l.push((what(), ms)); }
+        p.from = Instant::now();
+    });
+}
+/// A picture is done: `late` tells how many were left out before it.
+fn lap_end(late: f32) {
+    LAPS.with_borrow_mut(|p| {
+        if !p.on { return; }
+        let all: f32 = p.l.iter().map(|x| x.1).sum();
+        if all > 4.0 || late > 1.0 { p.out += &format!("{} late {late:.0} work {all:.1}:{}\n", sys::clock(), p.l.iter().map(|x| format!(" {} {:.1}", x.0, x.1)).collect::<String>()); }
+        p.l.clear();
+    });
+}
+fn lap_save() {
+    LAPS.with_borrow_mut(|p| {
+        if p.on && !p.out.is_empty() { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(config::dir().join("slow.txt")) { if f.metadata().is_ok_and(|m| m.len() < 300_000) { let _ = f.write_all(p.out.as_bytes()); } } p.out.clear(); }
+        p.from = Instant::now();
+    });
 }
 
 pub enum Ev { Msg(HWND, u32, usize, isize), Win(u32, HWND) }
@@ -129,7 +156,7 @@ struct Lumen {
     cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
     island: island::Island, isle_v: HWND, isle_in: HWND, isle: Option<[f32; 4]>, music: Option<Sender<music::Ask>>, focus: Option<focus::Focus>,
-    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>)>,
+    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>, Instant)>, down: Option<(HWND, Option<Receiver<()>>, Instant)>, busy: bool, near: bool, put_off: u8,
     /// The picture of the hidden window the cursor is over, ready to fly.
     pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
     clips: Vec<clip::Clip>, clip_tx: Sender<clip::Ask>, back: HWND,
@@ -186,7 +213,7 @@ impl Lumen {
             let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(main);
             clip::listen(main);
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, down: None, busy: false, near: false, put_off: 0, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -196,6 +223,7 @@ impl Lumen {
             l.apply();
             sys::hide_taskbar();
             l.dock_edges(true);
+            l.wear();
             l.front_changed();
             l.refresh();
             l.numbers();
@@ -242,12 +270,12 @@ impl Lumen {
         let h = unsafe { GetForegroundWindow() };
         self.check_full(h);
         if h.is_invalid() || sys::pid_of(h) == unsafe { GetCurrentProcessId() } { return; }
-        if self.front != h && self.cfg.genie && self.flight.is_none() && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
+        if self.front != h && self.cfg.genie && !self.plain() && self.flight.is_none() && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
         if self.front != h { self.front_at = self.tick; }
         self.front = h;
         if sys::is_app_window(h) {
             self.remember(h);
-            if let Some(p) = sys::proc_path(sys::pid_of(h)) { if self.usage.saw(&p) { self.usage.save(); } self.used.insert(sys::file_name(&p), Instant::now()); }
+            if let Some(p) = sys::proc_path(sys::pid_of(h)) { if self.usage.saw(&p) { self.usage.save_later(); } self.used.insert(sys::file_name(&p), Instant::now()); }
             self.front_name();
             if self.cfg.habits { if let Some(a) = self.app(h) { self.habits.saw(&a); } }
         } else if matches!(sys::class_of(h).as_str(), "Progman" | "WorkerW") {
@@ -331,6 +359,9 @@ impl Lumen {
         self.ring();
         self.quiet();
         if self.genie.is_some() || self.flight.is_some() { return; }
+        // the figures can wait until a movement is over, though not for ever
+        if self.busy && self.put_off < 2 { self.put_off += 1; return; }
+        self.put_off = 0;
         self.tick += 1;
         // nobody there: the bar needs no fresh numbers every other second, only the right time
         let away = sys::idle() > Duration::from_secs(60);
@@ -338,7 +369,7 @@ impl Lumen {
         if self.tick.is_multiple_of(60) { let _ = self.urgent.send(Req::Slow); }
         if self.tick.is_multiple_of(10) && !away { self.vol = sys::endpoint(); }
         // many programs draw their own minimize button, which nobody can watch, so pictures are taken ahead of time
-        if self.cfg.genie && !self.full && !away {
+        if self.cfg.genie && !self.plain() && !away {
             if self.tick == 3 { for h in sys::app_windows() { if unsafe { !IsIconic(h).as_bool() } { let _ = self.shots.send(shot::Ask::Refresh(h.0 as isize)); } } }
             if (self.tick - self.front_at == 2 || self.tick.is_multiple_of(20)) && sys::is_app_window(self.front) { let _ = self.shots.send(shot::Ask::Refresh(self.front.0 as isize)); }
         }
@@ -349,7 +380,7 @@ impl Lumen {
             if c.x < a.0 || c.x >= a.0 + a.2 || c.y < a.1 { self.dock.cursor = None; self.dock.wake(); }
         }
         if self.genie.is_none() { self.native_resume(false); }
-        if self.tick.is_multiple_of(if away { 10 } else { 2 }) || self.cleaning { self.numbers(); }
+        if self.tick.is_multiple_of(if away || self.mode() == Some(Mode::Game) { 10 } else { 2 }) || self.cleaning { self.numbers(); }
         let fg = unsafe { GetForegroundWindow() };
         self.check_full(fg);
         if self.tick.is_multiple_of(4) && !away { for h in sys::app_windows() { self.remember(h); } }
@@ -372,12 +403,13 @@ impl Lumen {
             }
             None => if sys::taskbar_visible() { sys::hide_taskbar(); }
         }
-        if self.cfg.ram_auto && self.tick.is_multiple_of(5) && !self.cleaning && self.tick > 1200 {
+        let mode = self.mode().is_some_and(Mode::away);
+        if self.cfg.ram_auto && !mode && self.tick.is_multiple_of(5) && !self.cleaning && self.tick > 1200 {
             let due = self.last_clean.is_none_or(|t| t.elapsed().as_secs() >= self.cfg.ram_cooldown_s * self.waits);
             if due && sys::memory().0 * 100.0 >= self.cfg.ram_threshold as f32 { self.clean(true, false, None); }
         }
         // two minutes after the start, then once an hour
-        if self.tick % 3600 == 120 { self.ask_starts(self.cfg.lean); }
+        if self.tick % 3600 == 120 && !mode { self.ask_starts(self.cfg.lean); }
     }
 
     /// `deep` adds the part that needs an administrator: a short-lived second copy, and Windows asks first.
@@ -506,8 +538,16 @@ impl Lumen {
                 },
                 Res::Song(s, art) => if self.music.is_some() { self.island.music(&self.g, s, art.map(|a| a.map(Rc::new))); }
                 Res::Focus(f) => match f {
-                    Some(f) => { let (a, b) = island::begun(&f); self.focus = Some(f); self.quiet(); self.island.say(a, b); }
-                    None => self.island.say(tr("Chưa tắt được thông báo", "Could not turn notifications off").into(), tr("Windows không cho đổi", "Windows did not allow it").into()),
+                    Some(f) => {
+                        let (a, b) = f.says();
+                        // room for the game, once; later cleanings would only make it stutter
+                        if f.mode == Mode::Game { self.clean(true, false, None); }
+                        self.focus = Some(f);
+                        self.wear();
+                        self.quiet();
+                        self.island.say(a, b);
+                    }
+                    None => { self.wear(); self.island.quiet(None); self.island.say(tr("Chưa tắt được thông báo", "Could not turn notifications off").into(), tr("Windows không cho đổi", "Windows did not allow it").into()) }
                 }
                 Res::Tasks(t) => {
                     let (cpu, ram) = (self.bar.info.cpu as f32 / 100.0, sys::memory().0);
@@ -733,17 +773,45 @@ impl Lumen {
     /// Once a second while it is quiet: the time left, and the end of it.
     fn quiet(&mut self) {
         if self.focus.as_ref().is_some_and(|f| f.left() <= 0) {
-            self.end_focus();
             if self.cfg.sound { alarm::sound("Windows Notify Calendar", false); }
-            self.island.say(tr("Xong giờ tập trung", "Focus time is over").into(), tr("Thông báo đã bật lại", "Notifications are back").into());
+            let study = self.cfg.study;
+            if let Some(f) = self.focus.as_mut().filter(|f| f.mode == Mode::Study).and_then(|f| f.turn(study).then_some(f)) {
+                let (a, b) = f.says();
+                let f = f.clone();
+                sys::spawn("job", move || { crate::sys::com(); f.hush(); });
+                self.wear();
+                self.island.say(a, b);
+            } else {
+                let what = self.focus.as_ref().map_or("", |f| f.mode.name());
+                self.end_focus();
+                self.island.say(say!("Hết giờ {}", "{} is over", what.to_lowercase()), tr("Thông báo đã bật lại", "Notifications are back").into());
+            }
         }
-        self.island.quiet(self.focus.as_ref().map(|f| (f.left(), f.span)));
+        self.island.quiet(self.focus.as_ref().filter(|f| f.mode.timed()).map(|f| (f.left(), f.span)));
     }
-    fn end_focus(&mut self) { if let Some(f) = self.focus.take() { sys::spawn("job", move || { crate::sys::com(); f.stop(); }); } self.island.quiet(None); }
-    fn toggle_focus(&mut self) {
-        if self.focus.is_some() { self.end_focus(); return self.island.say(tr("Đã dừng tập trung", "Focus stopped").into(), tr("Thông báo đã bật lại", "Notifications are back").into()); }
-        let (out, n) = (self.out.clone(), self.cfg.focus);
-        sys::spawn("job", move || { crate::sys::com(); out.send(Res::Focus(focus::Focus::start(n))); });
+    fn end_focus(&mut self) { if let Some(f) = self.focus.take() { sys::spawn("job", move || { crate::sys::com(); f.stop(); }); } self.island.quiet(None); self.wear(); }
+    fn mode(&self) -> Option<Mode> { self.focus.as_ref().map(|f| f.mode) }
+    /// Effects rest while something fills the screen, and in a game.
+    fn plain(&self) -> bool { self.full || self.mode() == Some(Mode::Game) }
+    /// Makes everything look and behave as the mode wants it; without one, as always.
+    fn wear(&mut self) {
+        let away = self.mode().is_some_and(Mode::away);
+        self.bar.dim(away && !self.near);
+        self.island.away = away && !self.near;
+        sys::stay_awake(away);
+        if let Some(f) = &self.focus { if f.rest { self.island.wear("\u{EC32}", [0.36, 0.80, 0.56, 1.0]); } else { let k = f.mode.color(); self.island.wear(f.mode.glyph(), [k[0] * 0.8 + 0.2, k[1] * 0.8 + 0.2, k[2] * 0.8 + 0.2, 1.0]); } }
+    }
+    fn stop_mode(&mut self) {
+        let Some(m) = self.mode() else { return };
+        self.end_focus();
+        self.island.say(say!("Đã tắt chế độ {}", "{} mode is off", m.name().to_lowercase()), tr("Mọi thứ trở lại như cũ", "Everything is as it was").into());
+    }
+    /// The same button starts a mode and ends it; another one takes over.
+    fn toggle_mode(&mut self, m: Mode) {
+        if self.mode() == Some(m) { return self.stop_mode(); }
+        let before = self.focus.take().map(|f| f.before);
+        let (out, n) = (self.out.clone(), if m == Mode::Study { self.cfg.study } else { self.cfg.focus });
+        sys::spawn("job", move || { crate::sys::com(); out.send(Res::Focus(focus::Focus::start(m, n, before))); });
     }
 
     /// Starts or stops listening for music, as the settings say.
@@ -760,7 +828,7 @@ impl Lumen {
         use island::Act::*;
         match a {
             More => { if let Some(f) = &mut self.focus { f.more(10); } self.quiet(); }
-            Stop => self.toggle_focus(),
+            Stop => self.stop_mode(),
             _ => if let Some(m) = &self.music { let _ = m.send(match a { Prev => music::Ask::Prev, Next => music::Ask::Next, _ => music::Ask::Play }); },
         }
     }
@@ -1220,7 +1288,7 @@ impl Lumen {
     /// Windows' own minimize movement is off only for the moment the genie plays, so the two never overlap
     /// and maximizing keeps its usual movement.
     fn native_pause(&mut self) {
-        if (self.cfg.genie || self.cfg.bye) && !self.full && (self.native_off.is_some() || sys::native_animation()) { sys::set_native_animation(false); self.native_off = Some(Instant::now()); }
+        if (self.cfg.genie || self.cfg.bye) && !self.plain() && (self.native_off.is_some() || sys::native_animation()) { sys::set_native_animation(false); self.native_off = Some(Instant::now()); }
     }
     fn native_resume(&mut self, now: bool) {
         if self.native_off.is_some_and(|t| now || t.elapsed() > Duration::from_millis(900)) { self.native_off = None; sys::set_native_animation(true); }
@@ -1230,7 +1298,7 @@ impl Lumen {
     fn watch_close(&mut self) {
         self.look = None;
         let h = self.sham.map_or(self.front, |h| HWND(h as _));
-        if !self.cfg.bye || self.full || self.genie.is_some() || self.flight.is_some() || !sys::is_app_window(h) || unsafe { IsIconic(h).as_bool() } {
+        if !self.cfg.bye || self.plain() || self.genie.is_some() || self.flight.is_some() || !sys::is_app_window(h) || unsafe { IsIconic(h).as_bool() } {
             if !self.bye.covering() { self.drop_bye(); }
             return;
         }
@@ -1262,7 +1330,7 @@ impl Lumen {
     /// Alt is down: with F4 the window would close at once, too fast to picture it then.
     fn alt_key(&mut self, f4: bool) {
         let h = self.front;
-        if !self.cfg.bye || self.full || self.genie.is_some() || self.flight.is_some() || unsafe { GetForegroundWindow() } != h || !sys::is_app_window(h) || unsafe { IsIconic(h).as_bool() } { return; }
+        if !self.cfg.bye || self.plain() || self.genie.is_some() || self.flight.is_some() || unsafe { GetForegroundWindow() } != h || !sys::is_app_window(h) || unsafe { IsIconic(h).as_bool() } { return; }
         if !f4 { self.alt = Some(Instant::now()); if !self.bye.holds(h.0 as isize) { self.ask_bye(h, sys::frame_rect(h)); } return; }
         self.native_pause();
         self.take_bye(Duration::from_millis(40));
@@ -1281,7 +1349,7 @@ impl Lumen {
     }
     /// Lumen itself is about to close this window.
     fn close_softly(&mut self, h: HWND) {
-        if self.cfg.bye && !self.full && h == self.front && sys::is_app_window(h) && unsafe { !IsIconic(h).as_bool() } {
+        if self.cfg.bye && !self.plain() && h == self.front && sys::is_app_window(h) && unsafe { !IsIconic(h).as_bool() } {
             if !self.bye.holds(h.0 as isize) { self.ask_bye(h, sys::frame_rect(h)); self.take_bye(Duration::from_millis(120)); }
             self.native_pause();
             self.bye.cover();
@@ -1299,7 +1367,7 @@ impl Lumen {
     /// Windows minimized this one by itself: follow it down.
     fn pour(&mut self, h: HWND) {
         // still on: Windows already animates this one (Win+D, keyboard)
-        if !self.cfg.genie || self.full || sys::native_animation() { return; }
+        if !self.cfg.genie || self.plain() || sys::native_animation() { return; }
         let (Some(win), Some(to)) = (self.rects.get(&(h.0 as isize)).copied(), self.icon_rect(h)) else { return };
         self.genie = None;
         self.genie = genie::Genie::start(self.genie_h, h, win, to, false);
@@ -1307,28 +1375,41 @@ impl Lumen {
 
     /// A picture for the way back, taken as soon as the mouse button goes down.
     fn take(&mut self, h: HWND) {
-        if !self.cfg.genie || self.full || self.taken.as_ref().is_some_and(|t| t.0 == h.0 as isize) { return; }
+        if !self.cfg.genie || self.plain() || self.taken.as_ref().is_some_and(|t| t.0 == h.0 as isize && t.2.elapsed() < Duration::from_millis(1500)) { return; }
         let (tx, rx) = channel();
         let _ = self.shots.send(shot::Ask::Take(h.0 as isize, tx));
-        self.taken = Some((h.0 as isize, rx));
+        self.taken = Some((h.0 as isize, rx, Instant::now()));
     }
 
     /// Lays the live picture over the window first and only then lets the window go.
     fn send_down(&mut self, h: HWND) {
+        self.let_down(true);
         self.end_flight();
         self.wanted = None;
         self.remember(h);
         self.native_pause();
         self.take(h);
-        if self.cfg.genie && !self.full && self.genie.is_none() {
+        if self.cfg.genie && !self.plain() && self.genie.is_none() {
             if let (Some(win), Some(to)) = (self.rects.get(&(h.0 as isize)).copied(), self.icon_rect(h)) {
                 self.genie = genie::Genie::start(self.genie_h, h, win, to, true);
-                if self.genie.is_some() { unsafe { let _ = DwmFlush(); } }
+                
             }
         }
-        if let Some((_, rx)) = self.taken.take() { let _ = rx.recv_timeout(Duration::from_millis(90)); }
+        // the picture is being taken; meanwhile everything else keeps moving
+        self.down = Some((h, self.taken.take().map(|t| t.1), Instant::now()));
+        if self.genie.is_none() { self.let_down(true); }
+    }
+    /// Lets the window go once its picture is there, or when that takes too long. True while it waits.
+    fn let_down(&mut self, now: bool) -> bool {
+        let Some((h, rx, t)) = &self.down else { return false };
+        let t = t.elapsed();
+        // the live picture needs a moment to lie over the window
+        let ready = rx.as_ref().is_none_or(|r| r.try_recv() != Err(TryRecvError::Empty)) && t > Duration::from_millis(12);
+        if !now && !ready && t < Duration::from_millis(90) { return true; }
         mark("minimize asked");
-        unsafe { let _ = ShowWindowAsync(h, SW_MINIMIZE); }
+        unsafe { let _ = ShowWindowAsync(*h, SW_MINIMIZE); }
+        self.down = None;
+        false
     }
 
     /// Fetches the picture of a hidden window while the cursor is still on its way to the click.
@@ -1360,12 +1441,13 @@ impl Lumen {
 
     /// Brings a hidden window back, or one that lay behind others and has nothing to show at once.
     fn bring_back(&mut self, h: HWND) {
+        self.let_down(true);
         self.end_flight();
         self.genie = None;
         let k = h.0 as isize;
         let covered = unsafe { !IsIconic(h).as_bool() };
         if covered { self.remember(h); }
-        if self.cfg.genie && !self.full {
+        if self.cfg.genie && !self.plain() {
             self.prepare(h);
             self.receive(Duration::from_millis(if covered { 25 } else { 60 }));
             let win = self.rects.get(&k).copied().or_else(|| sys::landing(h));
@@ -1492,8 +1574,8 @@ impl Lumen {
     fn logo_menu(&mut self) {
         // the press that closed it must not open it again
         if std::mem::take(&mut self.shut) { return; }
-        let t = match &self.focus { Some(f) => say!("Dừng tập trung (còn {})", "Stop focus ({} left)", bells::down(f.left())), None => say!("Tập trung {} phút", "Focus for {} minutes", self.cfg.focus) };
-        self.show_menu(menu::For::Home, menu::home(&t));
+        let on = self.focus.as_ref().map(|f| (f.mode, if f.mode.timed() { bells::down(f.left()) } else { tr("Đang bật", "On").into() }));
+        self.show_menu(menu::For::Home, menu::home(on));
     }
 
     fn home_chosen(&mut self, c: usize) {
@@ -1502,7 +1584,7 @@ impl Lumen {
             41 => self.toggle_tasks(),
             47 => self.toggle_bells(),
             48 => self.toggle_clips(false),
-            49 => self.toggle_focus(),
+            n if (menu::MODES..menu::MODES + 4).contains(&n) => self.toggle_mode(Mode::ALL[n - menu::MODES]),
             43 => sys::open("rundll32.exe", "user32.dll,LockWorkStation"),
             44 => unsafe { let _ = SetSuspendState(0, 0, 0); },
             45 => sys::open("shutdown.exe", "/r /t 0"),
@@ -1625,7 +1707,7 @@ impl Lumen {
                 EVENT_SYSTEM_MOVESIZEEND => self.remember(h),
                 EVENT_SYSTEM_CAPTURESTART if self.bye.holds(unsafe { GetAncestor(h, GA_ROOT) }.0 as isize) => { self.native_pause(); self.bye.cover(); }
                 EVENT_SYSTEM_CAPTURESTART => if sys::on_minimize_button(h, s) { let h = unsafe { GetAncestor(h, GA_ROOT) }; self.remember(h); self.native_pause(); self.take(h); self.taken = None; },
-                EVENT_SYSTEM_MINIMIZESTART => { self.drop_bye(); if let Some(g) = self.genie.as_mut().filter(|g| g.source() == h) { g.go(); } if self.genie.as_ref().is_none_or(|g| g.source() != h) { self.pour(h); } self.dirty.get_or_insert_with(Instant::now); }
+                EVENT_SYSTEM_MINIMIZESTART => { self.drop_bye(); if let Some(g) = self.genie.as_ref().filter(|g| g.source() == h) { g.go(); } if self.genie.as_ref().is_none_or(|g| g.source() != h) { self.pour(h); } self.dirty.get_or_insert_with(Instant::now); }
                 EVENT_OBJECT_NAMECHANGE => if h == self.front && sys::is_app_window(h) {
                     let t = sys::title_of(h);
                     self.bar.info.title = if t == self.bar.info.app { String::new() } else { t };
@@ -1656,7 +1738,7 @@ impl Lumen {
                         WM_CLIPBOARDUPDATE => { let _ = self.clip_tx.send(clip::Ask::Grab); }
                         clip::OPEN => self.toggle_clips(true),
                         SHOW => if !matches!(self.pop, Some(Pop::Prefs(_))) { self.open_prefs(0) },
-                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_focus(), 20 => self.toggle_pad(), n if n < 10 => {} n => self.open_prefs(n - 10) },
+                        TEST_OPEN => match w { 0 => self.toggle_tasks(), 1 => self.toggle_bells(), 2 => self.toggle_panel(), 3 => self.toggle_pop(Hit::Quick), 4 => self.toggle_pop(Hit::Clock), 5 => self.logo_menu(), 6 => self.dock_menu(Some(1)), 7 => self.row_menu(0), 8 => self.dock_menu(None), 9 => self.toggle_mode(Mode::Quiet), 20 => self.toggle_pad(), 30..=33 => self.toggle_mode(Mode::ALL[w - 30]), n if n < 10 => {} n => self.open_prefs(n - 10) },
                         clip::ALT => self.alt_key(w == 1),
                         TEST_BYE => { self.sham = (w != 0).then_some(w as isize); if l == 1 { self.bye.cover(); } }
                         TEST_TOGGLE => {
@@ -1684,6 +1766,8 @@ impl Lumen {
                             self.dock.drag_to(sx);
                             let over = self.dock.hit(sx).map(|i| self.dock.items[i].wins.clone()).filter(|w| self.cfg.genie && !w.is_empty() && !w.contains(&self.front));
                             if let Some(w) = over { self.prepare(w.iter().copied().find(|h| unsafe { !IsIconic(*h).as_bool() }).unwrap_or(w[0])); }
+                            // a click here would send the window in front away: its picture is ready by then
+                            else if self.cfg.genie && self.dock.hit(sx).is_some_and(|i| self.dock.items[i].wins == [self.front]) { self.take(self.front); }
                         }
                         // test runs post fake mouse moves, which Windows answers with a leave at once
                         WM_MOUSELEAVE => if !(cfg!(debug_assertions) && std::env::var_os("LUMEN_DATA").is_some()) { self.dock.cursor = None },
@@ -1692,7 +1776,6 @@ impl Lumen {
                             self.dock.press(self.press.map(|p| p.0));
                             unsafe { SetCapture(h); }
                             // this click may hide the window in front
-                            self.taken = None;
                             if self.press.is_some_and(|p| self.dock.items[p.0].wins == [self.front]) && unsafe { !IsIconic(self.front).as_bool() } { self.take(self.front); }
                         }
                         WM_LBUTTONUP => {
@@ -1709,8 +1792,8 @@ impl Lumen {
                     self.dock.wake();
                 } else if h == self.bar_h {
                     match m {
-                        WM_MOUSEMOVE => { self.bar.over = self.bar.hit(x); self.bar.press(w & 1 == 1); }
-                        WM_MOUSELEAVE => { self.bar.over = None; self.bar.press(false); }
+                        WM_MOUSEMOVE => { if !self.near { self.near = true; self.wear(); } self.bar.over = self.bar.hit(x); self.bar.press(w & 1 == 1); }
+                        WM_MOUSELEAVE => { self.near = false; self.wear(); self.bar.over = None; self.bar.press(false); }
                         WM_LBUTTONDOWN => self.bar.press(true),
                         WM_LBUTTONUP => { self.bar.press(false); if let Some(k) = self.bar.hit(x) { self.bar_click(k) } }
                         WM_RBUTTONUP => self.logo_menu(),
@@ -1790,30 +1873,41 @@ impl Lumen {
 
     /// One frame; true while anything moves.
     fn step(&mut self, dt: f32) -> bool {
-        let dt = dt * [0.72, 1.0, 1.4][self.cfg.pace.min(2) as usize];
+        motion::set_pace([0.72, 1.0, 1.4][self.cfg.pace.min(2) as usize]);
+        let real = dt * motion::pace();
+        // after something held this thread up, what it moves goes on from where it was; a leap is what one sees as a hitch
+        let dt = real.min(sys::screen_period().max(0.018) * motion::pace());
+        let waits = self.let_down(false);
         if self.look.is_none_or(|l| l.0.elapsed().as_millis() as u32 >= l.1) && !self.bye.plays() { self.watch_close(); }
         self.take_bye(Duration::ZERO);
-        let leaving = self.bye.step(dt);
+        let leaving = self.bye.step(real);
+        lap(|| "bye".into());
         if self.genie.is_none() && self.flight.is_none() && !leaving && self.dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(90)) { self.refresh(); }
+        lap(|| "refresh".into());
         // hides shortly after the cursor left, so that slipping off for a moment does not close it
         let held = self.dock.cursor.is_some() || self.press.is_some() || !self.cfg.autohide || self.menu.as_ref().is_some_and(|k| matches!(k.from, menu::For::Dock(_)));
         if held { self.seen = Instant::now(); }
         let hide = !held && self.seen.elapsed() > Duration::from_millis(self.cfg.hide_ms as u64);
         if hide != self.dock.hidden { self.dock.hidden = hide; self.dock.wake(); }
-        let mut moving = self.dock.step(&self.g, dt, self.cfg.magnify).unwrap_or(false);
+        let mut moving = self.dock.step(&self.g, dt, self.cfg.magnify && !self.plain()).unwrap_or(false);
         let s = self.g.s;
         let (x, y, w, h) = self.dock.area(self.sh as f32 / s);
         let a = ((x * s) as i32, (y * s) as i32, (w * s) as i32, (h * s).ceil() as i32);
         if a != self.area { self.area = a; unsafe { let _ = SetWindowPos(self.dock_in, None, a.0, a.1, a.2, a.3, SWP_NOZORDER | SWP_NOACTIVATE); } }
+        lap(|| "dock".into());
         moving |= self.bar.step(dt);
+        lap(|| "bar".into());
         moving |= self.island.step(&self.g, dt, !self.full);
         self.fit_island();
-        moving |= self.fly(dt) | leaving;
+        lap(|| "island".into());
+        moving |= self.fly(real) | leaving | waits;
+        lap(|| "fly".into());
         self.receive(Duration::ZERO);
+        lap(|| "picture".into());
         // pictures are large; none is kept once the dock is gone
         if hide && self.flight.is_none() && self.pic.take().is_some() { self.stage.end(); }
         self.soon = !held && !hide || self.island.waits();
-        if let Some(g) = &mut self.genie { if g.step(dt) { moving = true; } else { let h = g.source(); self.genie = None; self.dock.gulp(h); } }
+        if let Some(g) = &mut self.genie { if g.runs() { moving = true; } else { let h = g.source(); self.genie = None; self.dock.gulp(h); } }
         if let Some(p) = &mut self.panel { match p.step(dt) { Some((m, d)) => { moving |= m; if d { self.draw_panel(); } } None => { let h = p.card.h; self.panel = None; self.g.trim(); unsafe { let _ = DestroyWindow(h); } } } }
         if let Some(p) = &mut self.pop {
             let h = p.card().h;
@@ -1828,6 +1922,7 @@ impl Lumen {
             unsafe { let _ = DestroyWindow(h); }
             let _ = self.req.send(Req::Apps);
         } } }
+        self.busy = moving;
         moving
     }
 }
@@ -1892,18 +1987,27 @@ fn run() -> Result<()> {
                 MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
                 last = Instant::now() - Duration::from_secs_f32(sys::screen_period().clamp(0.004, 0.034));
             }
+            LAPS.with_borrow_mut(|p| p.from = Instant::now());
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { let _ = TranslateMessage(&m); DispatchMessageW(&m); }
+            lap(|| "messages".into());
             l.results();
-            while let Some(e) = QUEUE.with(|q| q.borrow_mut().pop_front()) { l.handle(e); }
+            lap(|| "results".into());
+            while let Some(e) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
+                let k = match &e { Ev::Msg(_, m, ..) => format!("msg{m:x}"), Ev::Win(e, _) => format!("win{e:x}") };
+                l.handle(e);
+                lap(|| k);
+            }
             let now = Instant::now();
             let dt = motion::frame_time((now - last).as_secs_f32(), if moving { sys::screen_period() } else { 0.0 });
             last = now;
             let on = l.genie.is_some() || l.flight.is_some() || l.bye.plays();
             moving = l.step(dt);
             let work = now.elapsed();
+            lap(|| "rest".into());
+            lap_end(if moving { dt / sys::screen_period().max(0.004) } else { 1.0 });
             sys::keep_pace(moving);
             if on || work.as_millis() > 5 { mark(&format!("frame dt {:.1} work {:.1}", dt * 1000.0, work.as_secs_f32() * 1000.0)); }
-            if moving { let _ = DwmFlush(); }
+            if moving { let _ = DwmFlush(); } else { lap_save(); }
             // debug builds keep frame times, so that smoothness is measured and not guessed
             if cfg!(debug_assertions) {
                 if moving { log.push(format!("{} {:.1} {:.2}\n", if on { "fly" } else if l.pad.is_some() { "pad" } else { "dock" }, dt * 1000.0, work.as_secs_f32() * 1000.0)); }

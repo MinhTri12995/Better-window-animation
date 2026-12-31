@@ -126,6 +126,16 @@ impl Gfx {
         }
     }
 
+    /// Lets the compositor play a movement that was worked out ahead.
+    pub fn play(v: &Visual, what: &str, l: &[f32]) -> Result<()> {
+        let c = v.Compositor()?;
+        let (k, line) = (c.CreateScalarKeyFrameAnimation()?, c.CreateLinearEasingFunction()?);
+        let n = (l.len() - 1).max(1) as f32;
+        for (i, x) in l.iter().enumerate() { k.InsertKeyFrameWithEasingFunction(i as f32 / n, *x, &line)?; }
+        k.SetDuration(windows::Foundation::TimeSpan { duration: (crate::motion::lasts(l) * 1e7).max(10_000.0) as i64 })?;
+        v.StartAnimation(&HSTRING::from(what), &k)
+    }
+
     /// Frosted wallpaper with rounded corners; falls back to a plain dark fill where DWM refuses.
     pub fn glass(&self, w: f32, h: f32, r: f32) -> Result<(SpriteVisual, RectangleClip)> {
         let v = self.comp.CreateSpriteVisual()?;

@@ -1,6 +1,6 @@
 //! The black island in the middle of the menu bar: music that plays, and the time left while it is quiet.
 //! It swells for a moment when something new starts and opens on a click.
-use crate::{alarm, bells, control::Song, gfx::*, lang::tr, motion::Spring, say};
+use crate::{bells, control::Song, gfx::*, lang::tr, motion::Spring};
 use std::{rc::Rc, time::{Duration, Instant}};
 use windows::{core::*, UI::{Color, Composition::{Desktop::DesktopWindowTarget, *}}, Win32::Foundation::HWND};
 use windows_numerics::Vector3;
@@ -48,7 +48,9 @@ pub struct Island {
     _t: DesktopWindowTarget, all: ContainerVisual, clip: RectangleClip, faces: [Face; 3], cover: SpriteVisual, bars: ContainerVisual, bar: Vec<SpriteVisual>, colour: CompositionColorBrush,
     /// Width, height, then place and size of picture and bars; in hundreds, which suits the springs.
     geo: [Spring; 8], show: f32, art_a: f32,
-    mode: Mode, song: Option<Song>, art: Option<Rc<Image>>, paused: Option<Instant>, quiet: Option<(i64, u64)>, note: Option<(String, String)>,
+    mode: Mode, song: Option<Song>, art: Option<Rc<Image>>, paused: Option<Instant>, quiet: Option<(i64, u64)>, mark: (&'static str, Rgba), note: Option<(String, String)>,
+    /// Stays out of sight, but for what it has to say.
+    pub away: bool,
     until: Option<Instant>, inside: bool, pub over: Option<Act>, dirty: bool, dance: bool, wide: f32, words: f32, moved: bool,
 }
 
@@ -105,7 +107,7 @@ impl Island {
         all.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&all)?;
         let mut i = Island { _t: t, all, clip, faces, cover, bars, bar, colour, geo: [Spring::new(0.0, 17.0, 0.74); 8], show: 0.0, art_a: 0.0,
-            mode: Mode::Off, song: None, art: None, paused: None, quiet: None, note: None, until: None, inside: false, over: None, dirty: true, dance: false, wide: 40.0, words: 0.0, moved: true };
+            mode: Mode::Off, song: None, art: None, paused: None, quiet: None, mark: ("\u{E708}", VIOLET), note: None, away: false, until: None, inside: false, over: None, dirty: true, dance: false, wide: 40.0, words: 0.0, moved: true };
         let at = i.places(Mode::Off);
         for (s, to) in i.geo.iter_mut().zip(at) { s.x = to; }
         i.paint_cover(g);
@@ -125,6 +127,8 @@ impl Island {
         self.dirty = true;
     }
     /// Seconds left and the whole length, while it is quiet.
+    /// The sign of the mode and its colour.
+    pub fn wear(&mut self, glyph: &'static str, k: Rgba) { if self.mark != (glyph, k) { (self.mark, self.dirty) = ((glyph, k), true); } }
     pub fn quiet(&mut self, q: Option<(i64, u64)>) { if self.quiet != q { (self.quiet, self.dirty) = (q, true); } }
     /// Says something in two lines, then shrinks again.
     pub fn say(&mut self, a: String, b: String) { self.note = Some((a, b)); if self.mode == Mode::Open { self.mode = Mode::Small; } self.peek(); }
@@ -201,6 +205,7 @@ impl Island {
     }
 
     fn draw(&mut self, g: &Gfx) {
+        let (sign, hue) = self.mark;
         let time = self.quiet.map(|q| bells::down(q.0));
         if self.mode == Mode::Small {
             let name = self.song.as_ref().filter(|_| self.tune()).map(|s| s.title.clone());
@@ -213,13 +218,13 @@ impl Island {
             let words = self.words;
             let _ = g.redraw(&self.faces[0].sf, g.s, |c| {
                 if let Some(n) = &name { c.text(n, x0 + 27.0, 0.0, words + 1.0, LOW - 1.0, 11.5, 600, Align::Left, white(0.95)); }
-                if let Some(t) = &time { c.glyph("\u{E708}", x0 + tune + 8.0, 0.0, 14.0, LOW, 11.5, VIOLET); c.text(t, x0 + tune + 27.0, 0.0, tw, LOW - 1.0, 12.0, 600, Align::Left, VIOLET); }
+                if let Some(t) = &time { c.glyph(sign, x0 + tune + 8.0, 0.0, 14.0, LOW, 11.5, hue); c.text(t, x0 + tune + 27.0, 0.0, tw, LOW - 1.0, 12.0, 600, Align::Left, hue); }
             });
         } else if self.mode == Mode::Peek {
             let (a, b) = match (&self.note, &self.song) { (Some(n), _) => n.clone(), (_, Some(s)) => (s.title.clone(), s.artist.clone()), _ => return };
             let hush = self.note.is_some();
             let _ = g.redraw(&self.faces[1].sf, g.s, |c| {
-                if hush { c.fill(9.0, 9.0, 36.0, 36.0, 18.0, [0.30, 0.30, 0.78, 1.0]); c.glyph("\u{E708}", 9.0, 9.0, 36.0, 36.0, 17.0, WHITE); }
+                if hush { c.fill(9.0, 9.0, 36.0, 36.0, 18.0, [hue[0] * 0.75, hue[1] * 0.75, hue[2] * 0.75, 1.0]); c.glyph(sign, 9.0, 9.0, 36.0, 36.0, 17.0, WHITE); }
                 let w = PEEK.0 - 56.0 - if hush { 16.0 } else { 44.0 };
                 let one = b.is_empty();
                 c.text(&a, 56.0, if one { 16.0 } else { 8.0 }, w, 20.0, 13.0, 700, Align::Left, WHITE);
@@ -236,18 +241,18 @@ impl Island {
                     if self.quiet.is_some() { c.fill(16.0, y - 1.0, OPEN - 32.0, 0.8, 0.0, white(0.13)); }
                 }
                 if let (Some((left, span)), Some(t)) = (self.quiet, &time) {
-                    c.glyph("\u{E708}", 17.0, y + 12.0, 20.0, 26.0, 15.0, VIOLET);
+                    c.glyph(sign, 17.0, y + 12.0, 20.0, 26.0, 15.0, hue);
                     c.text(t, 42.0, y + 11.0, 110.0, 28.0, 20.0, 700, Align::Left, WHITE);
                     let p = (left as f32 / span as f32).clamp(0.0, 1.0);
                     c.fill(18.0, y + 45.0, 118.0, 4.0, 2.0, white(0.16));
-                    c.fill(18.0, y + 45.0, (118.0 * p).max(4.0), 4.0, 2.0, VIOLET);
+                    c.fill(18.0, y + 45.0, (118.0 * p).max(4.0), 4.0, 2.0, hue);
                 }
                 for (a, [x, y, w, h]) in &b {
                     let on = self.over == Some(*a);
                     match a {
                         Act::More | Act::Stop => {
                             let stop = *a == Act::Stop;
-                            c.fill(*x, *y, *w, *h, h / 2.0, if stop { [0.42, 0.42, 0.95, if on { 1.0 } else { 0.82 }] } else { white(if on { 0.26 } else { 0.15 }) });
+                            c.fill(*x, *y, *w, *h, h / 2.0, if stop { [hue[0] * 0.85, hue[1] * 0.85, hue[2] * 0.85, if on { 1.0 } else { 0.82 }] } else { white(if on { 0.26 } else { 0.15 }) });
                             c.text(if stop { tr("Dừng", "Stop") } else { tr("+10 phút", "+10 min") }, *x, *y, *w, h - 1.0, 12.0, 600, Align::Center, WHITE);
                         }
                         _ => {
@@ -281,8 +286,8 @@ impl Island {
     pub fn step(&mut self, g: &Gfx, dt: f32, seen: bool) -> bool {
         if self.until.is_some_and(|t| Instant::now() >= t) && !(self.inside && self.mode == Mode::Open) { (self.until, self.note, self.mode, self.dirty) = (None, None, Mode::Small, true); }
         if self.mode == Mode::Open && self.open_size() == 0.0 { self.mode = Mode::Small; self.dirty = true; }
-        let some = self.tune() || self.quiet.is_some();
-        if self.mode == Mode::Small && !some { self.mode = Mode::Off; self.dirty = true; }
+        let some = !self.away && (self.tune() || self.quiet.is_some());
+        if self.mode != Mode::Off && self.mode != Mode::Peek && !some { self.mode = Mode::Off; self.dirty = true; }
         if self.mode == Mode::Off && some { self.mode = Mode::Small; self.dirty = true; }
         self.beat(g, seen && self.mode != Mode::Off && self.song.as_ref().is_some_and(|s| s.playing));
         if !seen { return false; }
@@ -325,8 +330,6 @@ impl Island {
     }
 }
 
-/// What the island says when a quiet time begins.
-pub fn begun(f: &crate::focus::Focus) -> (String, String) { (say!("Tập trung {} phút", "Focus for {} minutes", f.span / 60), say!("Không có thông báo tới {}", "No notifications until {}", alarm::hm(alarm::now() + f.left()))) }
 
 #[cfg(test)]
 mod tests {

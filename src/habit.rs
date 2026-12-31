@@ -36,10 +36,7 @@ impl Habits {
         l.sort();
         format!("day={}\n{}", self.day, l.concat())
     }
-    fn save(&self) {
-        let t = config::dir().join("habits.tmp");
-        if std::fs::write(&t, self.to_text()).is_ok() { let _ = std::fs::rename(t, file()); }
-    }
+    fn save(&self) { config::later(file(), self.to_text()); }
     /// Everything back to nothing; the empty file stays, so that the start is not filled in again.
     pub fn forget(&mut self) { *self = Habits { day: today(), ..Default::default() }; self.save(); }
     /// The very first time there is nothing to go by yet; Windows has counted a little and gives a start.

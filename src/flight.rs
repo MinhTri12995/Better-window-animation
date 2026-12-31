@@ -9,7 +9,7 @@ const WAKE: f32 = 0.200;
 const FADE: f32 = 0.10;
 
 pub struct Stage { h: HWND, _t: DesktopWindowTarget, root: ContainerVisual }
-pub struct Flight { pub src: HWND, v: ContainerVisual, wake: f32, t: f32, asked: bool, fade: Option<f32> }
+pub struct Flight { pub src: HWND, v: ContainerVisual, wake: f32, t: f32, asked: bool, fade: Option<f32>, out: bool }
 /// What flies: the picture of the window, or, when there is none yet, a plain pane with the icon of the program.
 pub enum Look<'a> { Pic(&'a CompositionDrawingSurface), Icon(CompositionBrush, bool) }
 /// What the caller has to do now.
@@ -63,7 +63,7 @@ impl Stage {
             let k = c.CreateScalarKeyFrameAnimation()?;
             k.InsertKeyFrame(0.0, a)?;
             k.InsertKeyFrameWithEasingFunction(1.0, z, e)?;
-            k.SetDuration(TimeSpan { duration: (secs * 1e7) as i64 })?;
+            k.SetDuration(TimeSpan { duration: (secs / crate::motion::pace() * 1e7) as i64 })?;
             v.StartAnimation(&HSTRING::from(what), &k)
         };
         let pane: Visual = v.cast()?;
@@ -89,7 +89,7 @@ impl Stage {
         self.end();
         self.root.Children()?.InsertAtTop(&all)?;
         unsafe { let _ = SetWindowPos(self.h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
-        Ok(Flight { src, v: all, wake: if covered { 0.07 } else if quick { 0.12 } else { WAKE }, t: 0.0, asked: false, fade: None })
+        Ok(Flight { src, v: all, wake: if covered { 0.07 } else if quick { 0.12 } else { WAKE }, t: 0.0, asked: false, fade: None, out: false })
     }
 
     pub fn end(&self) {
@@ -108,10 +108,12 @@ impl Flight {
             // not before the picture has landed
             if self.t < FLY { return Now::Fly; }
             *f += dt;
-            let a = (1.0 - *f / FADE).max(0.0);
-            let _ = self.v.StopAnimation(&HSTRING::from("Opacity"));
-            let _ = self.v.SetOpacity(a);
-            if a == 0.0 { return Now::Done; }
+            if !self.out {
+                self.out = true;
+                let [l] = crate::motion::ahead([1.0], { let mut a = 1.0f32; move |dt| { a = (a - dt / FADE).max(0.0); ([a], a > 0.0) } });
+                let _ = self.v.cast().and_then(|v| Gfx::play(&v, "Opacity", &l));
+            }
+            if *f > FADE + 0.015 { return Now::Done; }
         }
         Now::Fly
     }

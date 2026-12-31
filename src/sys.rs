@@ -33,6 +33,14 @@ pub fn keep_pace(on: bool) {
     }
 }
 
+/// The screen neither dims nor goes off while this is on; it ends with this program at the latest.
+pub fn stay_awake(on: bool) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn SetThreadExecutionState(flags: u32) -> u32; }
+    // continuous, display, system
+    unsafe { SetThreadExecutionState(if on { 0x8000_0003 } else { 0x8000_0000 }); }
+}
+
 /// How much larger than at 96 dots per inch the main screen shows everything.
 pub fn scale() -> f32 {
     use windows::Win32::UI::HiDpi::*;

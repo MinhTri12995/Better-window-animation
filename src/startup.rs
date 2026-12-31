@@ -177,6 +177,7 @@ impl Usage {
         l.sort();
         format!("days={}\nlast={}\n{}", self.days, self.last, l.concat())
     }
+    pub fn save_later(&self) { config::later(file(), self.to_text()); }
     pub fn save(&self) {
         let t = config::dir().join("usage.tmp");
         if std::fs::write(&t, self.to_text()).is_ok() { let _ = std::fs::rename(t, file()); }

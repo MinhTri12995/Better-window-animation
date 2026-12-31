@@ -47,6 +47,8 @@ pub struct Config {
     pub island: bool,
     /// How many minutes a quiet time lasts.
     pub focus: u32,
+    /// Minutes of one round of studying; the break is a fifth of it.
+    pub study: u32,
     pub icon: f32,
     pub zoom: f32,
     pub pins: Option<Vec<Pin>>,
@@ -55,13 +57,28 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config { magnify: true, genie: true, autohide: true, ram_auto: true, ram_threshold: 88,
-                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, lang: String::new(), sound: true, ring: 0, snooze: 5, bye: true, order: 0, habits: true, ai_url: crate::ai::URL.into(), ai_model: crate::ai::MODEL.into(), island: true, focus: 30, icon: 40.0, zoom: 1.6, pins: None }
+                 ram_cooldown_s: 900, ram_keep: vec![], lean: true, win_v: true, clip_keep: 100, clip_pics: true, hide_ms: 300, bar: 127, pace: 1, lang: String::new(), sound: true, ring: 0, snooze: 5, bye: true, order: 0, habits: true, ai_url: crate::ai::URL.into(), ai_model: crate::ai::MODEL.into(), island: true, focus: 30, study: 25, icon: 40.0, zoom: 1.6, pins: None }
     }
 }
 
 pub fn dir() -> PathBuf {
     if let Ok(d) = std::env::var("LUMEN_DATA") { return d.into(); }
     PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("Lumen")
+}
+
+/// Writes a small file beside the work: a disk or a virus scanner that takes its time must not hold up a picture.
+pub fn later(file: PathBuf, text: String) {
+    use std::sync::{mpsc, Mutex, OnceLock};
+    static TO: OnceLock<Mutex<mpsc::Sender<(PathBuf, String)>>> = OnceLock::new();
+    let tx = TO.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<(PathBuf, String)>();
+        crate::sys::spawn("save", move || for (f, t) in rx {
+            let tmp = f.with_extension("tmp");
+            if fs::write(&tmp, t).is_ok() { let _ = fs::rename(tmp, f); }
+        });
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send((file, text));
 }
 
 impl Config {
@@ -98,6 +115,7 @@ impl Config {
                 "ai_url" => c.ai_url = v.into(),
                 "ai_model" => c.ai_model = v.into(),
                 "island" => c.island = b,
+                "study" => if let Ok(n) = v.parse::<u32>() { c.study = n.clamp(10, 120) },
                 "focus" => if let Ok(n) = v.parse::<u32>() { c.focus = n.clamp(5, 240) },
                 "icon" => if let Ok(n) = v.parse::<f32>() { c.icon = n.clamp(24.0, 72.0) },
                 "zoom" => if let Ok(n) = v.parse::<f32>() { c.zoom = n.clamp(1.0, 2.2) },
@@ -118,7 +136,7 @@ impl Config {
         let mut s = format!(
             "# Lumen\nmagnify = {}\ngenie = {}\nautohide = {}\nram_auto = {}\nram_threshold = {}\nram_cooldown_s = {}\nlean = {}\nwin_v = {}\nicon = {}\nzoom = {}\n",
             self.magnify, self.genie, self.autohide, self.ram_auto, self.ram_threshold, self.ram_cooldown_s, self.lean, self.win_v, self.icon, self.zoom);
-        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nlang = {}\nsound = {}\nring = {}\nsnooze = {}\nbye = {}\norder = {}\nhabits = {}\nai_url = {}\nai_model = {}\nisland = {}\nfocus = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.lang, self.sound, self.ring, self.snooze, self.bye, self.order, self.habits, self.ai_url, self.ai_model, self.island, self.focus);
+        s += &format!("clip_keep = {}\nclip_pics = {}\nhide_ms = {}\nbar = {}\npace = {}\nlang = {}\nsound = {}\nring = {}\nsnooze = {}\nbye = {}\norder = {}\nhabits = {}\nai_url = {}\nai_model = {}\nisland = {}\nfocus = {}\nstudy = {}\n", self.clip_keep, self.clip_pics, self.hide_ms, self.bar, self.pace, self.lang, self.sound, self.ring, self.snooze, self.bye, self.order, self.habits, self.ai_url, self.ai_model, self.island, self.focus, self.study);
         for k in &self.ram_keep { s += &format!("ram_keep = {k}\n"); }
         if let Some(pins) = &self.pins {
             s += "pins = set\n";

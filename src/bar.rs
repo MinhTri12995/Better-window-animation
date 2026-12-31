@@ -13,7 +13,7 @@ pub struct Info { pub app: String, pub title: String, pub ram: u8, pub ram_gb: S
     pub bell: String, pub show: u8, /// Half of what the island takes in the middle.
     pub mid: u16 }
 
-pub struct Bar { _t: DesktopWindowTarget, body: ContainerVisual, sf: CompositionDrawingSurface, w: f32, pub hits: Vec<(f32, f32, Hit)>, shown: Option<(Info, Option<Hit>)>, pub info: Info, pub over: Option<Hit>, y: f32, pub hidden: bool, mark: Mark }
+pub struct Bar { _t: DesktopWindowTarget, body: ContainerVisual, sf: CompositionDrawingSurface, w: f32, pub hits: Vec<(f32, f32, Hit)>, shown: Option<(Info, Option<Hit>)>, pub info: Info, pub over: Option<Hit>, y: f32, pub hidden: bool, dimmed: bool, mark: Mark }
 
 fn battery_glyph(p: u8, charging: bool) -> &'static str {
     const N: [&str; 11] = ["\u{E850}", "\u{E851}", "\u{E852}", "\u{E853}", "\u{E854}", "\u{E855}", "\u{E856}", "\u{E857}", "\u{E858}", "\u{E859}", "\u{E83F}"];
@@ -78,11 +78,21 @@ impl Bar {
         let mark = Mark::new(g)?;
         body.Children()?.InsertAtTop(&mark.all)?;
         root.Children()?.InsertAtTop(&body)?;
-        Ok(Bar { _t: t, body, sf, w, hits: vec![], shown: None, info: Info::default(), over: None, y: -H, hidden: false, mark })
+        Ok(Bar { _t: t, body, sf, w, hits: vec![], shown: None, info: Info::default(), over: None, y: -H, hidden: false, dimmed: false, mark })
     }
 
     pub fn hit(&self, x: f32) -> Option<Hit> { self.hits.iter().find(|h| x >= h.0 && x < h.1).map(|h| h.2) }
     pub fn left_of(&self, h: Hit) -> f32 { self.hits.iter().find(|x| x.2 == h).map_or(self.w - 340.0, |x| x.0) }
+
+    /// While a film or a game runs the bar is hardly there, until the mouse comes near.
+    pub fn dim(&mut self, on: bool) {
+        if self.dimmed == on { return; }
+        self.dimmed = on;
+        let (a, z) = if on { (1.0f32, 0.28f32) } else { (0.28, 1.0) };
+        let mut t = 0.0;
+        let [l] = crate::motion::ahead([a], |dt| { t += dt / 0.25; ([a + (z - a) * f32::min(t, 1.0)], t < 1.0) });
+        let _ = self.body.cast().and_then(|v| Gfx::play(&v, "Opacity", &l));
+    }
 
     /// Whether the button of the sign is held down.
     pub fn press(&mut self, down: bool) { self.mark.aim(self.over == Some(Hit::Logo), down && self.over == Some(Hit::Logo)); }

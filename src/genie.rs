@@ -1,11 +1,17 @@
 //! A window that is minimized flies into its dock icon. One live DWM thumbnail, moved and scaled:
 //! cutting it into strips for a curved shape looked closer to macOS but ran at 30 frames a second on an
 //! integrated GPU, this runs at the full rate of the screen. The way back is in `flight.rs`.
-use windows::Win32::{Foundation::*, Graphics::Dwm::*, UI::WindowsAndMessaging::*};
+use crate::sys;
+use std::{sync::{Arc, atomic::{AtomicU8, Ordering::SeqCst}}, time::{Duration, Instant}};
+use windows::Win32::{Foundation::*, Graphics::Dwm::*, System::Threading::*, UI::WindowsAndMessaging::*};
 
 const OUT: f32 = 0.30;
 
-pub struct Genie { host: HWND, src: HWND, thumb: isize, win: RECT, to: RECT, t: f32, hold: f32 }
+const HOLD: u8 = 0;
+const GO: u8 = 1;
+const END: u8 = 2;
+
+pub struct Genie { host: HWND, src: HWND, state: Arc<AtomicU8> }
 
 fn lerp(a: i32, b: i32, t: f32) -> i32 { (a as f32 + (b - a) as f32 * t).round() as i32 }
 
@@ -19,40 +25,50 @@ pub fn pose(win: &RECT, to: &RECT, p: f32) -> (RECT, u8) {
     (r, (255.0 * ((1.0 - p) / 0.3).min(1.0)) as u8)
 }
 
+fn place(thumb: isize, win: &RECT, to: &RECT, t: f32) {
+    let (r, a) = pose(win, to, t.min(1.0));
+    let d = DWM_THUMBNAIL_PROPERTIES {
+        dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
+        rcDestination: r, opacity: a, fVisible: true.into(), ..Default::default()
+    };
+    unsafe { let _ = DwmUpdateThumbnailProperties(thumb, &d); }
+}
+
 impl Genie {
-    /// With `hold` the picture first lies still over the window until `go`.
+    /// With `hold` the picture first lies still over the window until `go`, so that nothing blinks when the window goes.
     pub fn start(host: HWND, src: HWND, win: RECT, to: RECT, hold: bool) -> Option<Genie> {
         if win.right - win.left < 40 || win.bottom - win.top < 40 { return None; }
         let thumb = unsafe { DwmRegisterThumbnail(host, src).ok()? };
-        let g = Genie { host, src, thumb, win, to, t: 0.0, hold: if hold { 0.9 } else { 0.0 } };
-        let z = unsafe { DwmQueryThumbnailSourceSize(thumb).ok()? };
-        if z.cx < 40 || z.cy < 40 { return None; }
-        g.place();
+        if !unsafe { DwmQueryThumbnailSourceSize(thumb) }.is_ok_and(|z| z.cx >= 40 && z.cy >= 40) { unsafe { let _ = DwmUnregisterThumbnail(thumb); } return None; }
+        place(thumb, &win, &to, 0.0);
         unsafe { let _ = SetWindowPos(host, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); }
-        Some(g)
+        let state = Arc::new(AtomicU8::new(if hold { HOLD } else { GO }));
+        let (s, pace) = (state.clone(), crate::motion::pace());
+        // on a thread of its own: while a window goes, Windows makes everyone wait who asks about windows, this one asks nothing
+        sys::spawn("genie", move || {
+            unsafe { let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
+            let (period, from) = (sys::screen_period(), Instant::now());
+            let (mut last, mut t) = (Instant::now(), 0.0);
+            while s.load(SeqCst) != END && t < 1.0 {
+                if unsafe { DwmFlush() }.is_err() { std::thread::sleep(Duration::from_millis(7)); }
+                let dt = crate::motion::frame_time(last.elapsed().as_secs_f32(), period).min(0.02f32.max(period));
+                last = Instant::now();
+                if s.load(SeqCst) == HOLD && from.elapsed().as_secs_f32() < 0.9 { continue; }
+                t += dt / OUT * pace;
+                place(thumb, &win, &to, t);
+            }
+            unsafe { let _ = DwmUnregisterThumbnail(thumb); }
+            s.store(END, SeqCst);
+        });
+        Some(Genie { host, src, state })
     }
-    fn place(&self) {
-        let (r, a) = pose(&self.win, &self.to, self.t.min(1.0));
-        let d = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY,
-            rcDestination: r, opacity: a, fVisible: true.into(), ..Default::default()
-        };
-        unsafe { let _ = DwmUpdateThumbnailProperties(self.thumb, &d); }
-    }
-    /// True while running.
-    pub fn step(&mut self, dt: f32) -> bool {
-        // waits over the still visible window, so that nothing blinks when the window goes
-        if self.hold > 0.0 { self.hold -= dt; return self.hold > 0.0; }
-        self.t += dt / OUT;
-        self.place();
-        self.t < 1.0
-    }
-    pub fn go(&mut self) { self.hold = 0.0; }
+    pub fn runs(&self) -> bool { self.state.load(SeqCst) != END }
+    pub fn go(&self) { let _ = self.state.compare_exchange(HOLD, GO, SeqCst, SeqCst); }
     pub fn source(&self) -> HWND { self.src }
 }
 
 impl Drop for Genie {
-    fn drop(&mut self) { unsafe { let _ = ShowWindow(self.host, SW_HIDE); let _ = DwmUnregisterThumbnail(self.thumb); } }
+    fn drop(&mut self) { self.state.store(END, SeqCst); unsafe { let _ = ShowWindow(self.host, SW_HIDE); } }
 }
 
 #[cfg(test)]

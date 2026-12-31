@@ -10,6 +10,7 @@ A macOS-style desktop for Windows 11 with a memory cleaner built in. Written in 
 - **Minimize and restore**: windows fly into their dock icon. On the way back, a picture of the window flies out at once and covers for the app until it has drawn itself. The picture stays in memory and is never written to disk.
 - **Slow, soft closing**: a window you close with its X, Alt+F4 or the dock sinks back a little and dissolves in 0.6 seconds. The screen compositor plays it, so a busy app cannot make it stutter. It can be switched off under Effects.
 - **Any refresh rate**: motion runs at the same speed on every screen, whatever its Hz.
+- **Modes**, one click under the moon. *Film*: the screen stays on, no notifications, bar and island step back. *Game*: also rests every effect, cleans memory once and leaves it alone afterwards. *Study*: 25 minutes, then a 5 minute break, with a longer one every fourth time; the island counts down and notifications come through only during breaks. Everything goes back to how it was when you switch off, or after six hours at most.
 - **Menu bar**: the app in front, RAM, CPU, clipboard, alarms, volume, network, battery, clock. Hide what you don't need.
 - **Dynamic Island**: shows in the middle of the menu bar while music plays, with the cover and bars in its colour. Click it for previous, pause and next.
 - **Focus**: 30 minutes without Windows notifications, with a countdown in the island. They come back by themselves, also after a crash. Your alarms still ring. Apps that draw their own pop-ups are not covered.

@@ -12,6 +12,7 @@ Biến màn hình Windows 11 thành giao diện kiểu macOS, kèm bộ dọn RA
 - **Theo Hz của màn hình**: chuyển động cùng tốc độ trên màn hình 60, 120, 144 hay 165 Hz.
 - **Thanh menu**: tên app đang mở, RAM, CPU, clipboard, báo thức, âm lượng, mạng, pin, giờ. Ẩn hiện từng mục tuỳ ý.
 - **Dynamic Island**: hiện ở giữa thanh menu khi có nhạc, kèm bìa và sóng nhạc theo màu bìa. Bấm vào để lùi bài, tạm dừng, qua bài.
+- **Chế độ**, bấm một lần trong menu mặt trăng. *Xem phim*: màn hình không tắt, không thông báo, thanh menu và đảo lùi lại. *Chơi game*: thêm việc cho mọi hiệu ứng nghỉ, dọn RAM một lần rồi để yên cho game. *Học bài*: học 25 phút, nghỉ 5 phút, cứ bốn hiệp có một lần nghỉ dài; đảo đếm ngược và thông báo chỉ hiện lúc nghỉ. Tắt đi, hoặc sau tối đa sáu tiếng, mọi thứ trở lại như cũ.
 - **Tập trung**: 30 phút không có thông báo của Windows, đếm ngược ngay trên đảo. Hết giờ thông báo tự bật lại, kể cả khi Lumen bị lỗi giữa chừng. Báo thức của bạn vẫn reo. App tự vẽ thông báo riêng thì không chặn được.
 - **Clipboard**: Win+V mở lịch sử chữ, ảnh, liên kết và tệp. Tìm không cần dấu, ghim, bấm để dán. Bỏ qua mật khẩu mà app đánh dấu riêng tư. Lịch sử lưu trên máy có mã hoá.
 - **Tác vụ**: CPU và RAM của từng app, đóng, tắt hẳn hoặc dọn riêng.
