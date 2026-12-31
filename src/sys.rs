@@ -232,6 +232,9 @@ pub fn open(target: &str, args: &str) {
     unsafe { ShellExecuteW(None, w!("open"), pw(&t), if args.is_empty() { PCWSTR::null() } else { pw(&a) }, None, SW_SHOWNORMAL); }
 }
 
+/// Starts something without bringing it to the front.
+pub fn open_low(target: &str) { let t = wide(target); unsafe { ShellExecuteW(None, w!("open"), pw(&t), None, None, SW_SHOWMINNOACTIVE); } }
+
 /// Starts this program once as administrator and waits. False if the user said no.
 pub fn run_as_admin(arg: &str) -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };

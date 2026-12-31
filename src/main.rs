@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
 use crate::{focus::Mode, lang::tr};
-mod bar; mod calendar; mod ai; mod alarm; mod bells; mod bye; mod card; mod clip; mod clips; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod shot; mod startup; mod sys; mod tasks;
+mod bar; mod calendar; mod ai; mod alarm; mod bells; mod bye; mod card; mod clip; mod clips; mod color; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod install; mod island; mod lang; mod menu; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod sense; mod shot; mod startup; mod sys; mod tasks;
 
 use bar::{Bar, Hit};
 use config::{Config, Show};
@@ -111,7 +111,7 @@ const TOUCH: WINDOW_EX_STYLE = WINDOW_EX_STYLE(TOOL.0 | WS_EX_NOACTIVATE.0);
 /// Launchpad is open and waits for its icons.
 static HURRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-enum Res { Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Groups(std::result::Result<ai::Groups, String>), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
+enum Res { Kinds(std::result::Result<Vec<(App, sense::Kind)>, String>), Look(std::result::Result<(color::Look, String), String>), Icon(String, Option<Image>), Apps(Vec<App>), Top(Vec<ram::Use>), Cleaned(ram::Outcome, bool), Starts(Vec<startup::Entry>, startup::Usage, Vec<String>), App(isize, u32, Option<App>), Drawn(isize), Slow(u8), Clip(clip::Got), Groups(std::result::Result<ai::Groups, String>), Tasks(Vec<ram::Task>), Fans(fan::Air), Device(control::State, Option<Option<Image>>), Song(Option<control::Song>, Option<Option<Image>>), Focus(Option<focus::Focus>) }
 enum Req { Icon(String, i32), Apps, App(isize, u32), Slow }
 
 /// The card that is open under the menu bar, next to the memory card.
@@ -156,7 +156,7 @@ struct Lumen {
     cfg: Config, g: Gfx, sw: i32, sh: i32, main: HWND,
     dock_view: HWND, dock_in: HWND, bar_h: HWND, genie_h: HWND,
     island: island::Island, isle_v: HWND, isle_in: HWND, isle: Option<[f32; 4]>, music: Option<Sender<music::Ask>>, focus: Option<focus::Focus>,
-    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>, Instant)>, down: Option<(HWND, Option<Receiver<()>>, Instant)>, busy: bool, near: bool, put_off: u8,
+    dock: Dock, bar: Bar, pad: Option<Pad>, panel: Option<Panel>, pop: Option<Pop>, menu: Option<menu::Menu>, shut: bool, dev: Option<Sender<device::Ask>>, cover: Option<Rc<Image>>, genie: Option<genie::Genie>, stage: flight::Stage, bye: bye::Bye, bye_want: Option<(isize, RECT, Instant, Receiver<Option<Image>>)>, look: Option<(Instant, u32)>, sham: Option<isize>, alt: Option<Instant>, flight: Option<flight::Flight>, shots: Sender<shot::Ask>, taken: Option<(isize, Receiver<()>, Instant)>, down: Option<(HWND, Option<Receiver<()>>, Instant)>, busy: bool, near: bool, kinds: sense::Kinds, sensing: Option<(Instant, u64)>, auto: Option<Auto>, hush: Option<u32>, seen_for: u8, closing: Option<(Vec<(HWND, App)>, u8)>, closed: Vec<App>, watched: Option<(String, Instant)>, put_off: u8,
     /// The picture of the hidden window the cursor is over, ready to fly.
     pic: Option<(isize, windows::UI::Composition::CompositionDrawingSurface, i32, i32)>, coming: Option<(isize, Receiver<Option<Image>>)>, wanted: Option<(isize, Instant)>, front_at: u64,
     clips: Vec<clip::Clip>, clip_tx: Sender<clip::Ask>, back: HWND,
@@ -213,7 +213,7 @@ impl Lumen {
             let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(main);
             clip::listen(main);
             let mut l = Lumen {
-                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, down: None, busy: false, near: false, put_off: 0, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
+                cfg, g, sw, sh, main, dock_view, dock_in, bar_h, genie_h, island, isle_v, isle_in, isle: None, music: None, focus: focus::Focus::resume(), dock, bar, pad: None, panel: None, pop: None, menu: None, shut: false, dev: None, cover: None, genie: None, stage, bye, bye_want: None, look: None, sham: None, alt: None, flight: None, shots, taken: None, down: None, busy: false, near: false, kinds: sense::Kinds::load(), sensing: None, auto: None, hush: None, seen_for: 0, closing: None, closed: vec![], watched: None, put_off: 0, pic: None, coming: None, wanted: None, front_at: 0, clips: vec![], clip_tx, back: HWND::default(), alarms: alarm::load(), banner: None, meter: None,
                 apps: Default::default(), rects: Default::default(), front: HWND::default(), before_pad: HWND::default(), used: Default::default(),
                 imgs: Default::default(), asked: Default::default(), list: vec![], req, res, out, native_off: None, urgent, cached: false, left: 0, seen: Instant::now() + Duration::from_secs(2), soon: false,
                 dirty: None, full: false, peek: None, tick: 0, cpu: Default::default(), vol: sys::endpoint(),
@@ -224,6 +224,8 @@ impl Lumen {
             sys::hide_taskbar();
             l.dock_edges(true);
             l.wear();
+            color::undo();
+            if l.mode() == Some(Mode::Film) { l.paint_film(); }
             l.front_changed();
             l.refresh();
             l.numbers();
@@ -359,6 +361,7 @@ impl Lumen {
         self.ring();
         self.quiet();
         if self.genie.is_some() || self.flight.is_some() { return; }
+        self.sense();
         // the figures can wait until a movement is over, though not for ever
         if self.busy && self.put_off < 2 { self.put_off += 1; return; }
         self.put_off = 0;
@@ -537,17 +540,27 @@ impl Lumen {
                     clip::Got::Ready(ok) => if ok && !self.back.is_invalid() { let h = std::mem::take(&mut self.back); sys::to_front(h); clip::paste_into(h); },
                 },
                 Res::Song(s, art) => if self.music.is_some() { self.island.music(&self.g, s, art.map(|a| a.map(Rc::new))); }
+                Res::Kinds(r) => match r {
+                    Ok(l) => { self.kinds.learn(&l); self.sensing = Some((Instant::now(), 20)); }
+                    // no key, no network: not again at once
+                    Err(_) => self.sensing = Some((Instant::now(), 900)),
+                },
+                Res::Look(r) => if let (Ok((k, why)), Some(Mode::Film)) = (r, self.mode()) {
+                    if color::show(Some(k)) && !why.is_empty() { self.island.say(tr("Màu cho phim này", "Colours for this one").into(), why); }
+                },
                 Res::Focus(f) => match f {
                     Some(f) => {
                         let (a, b) = f.says();
                         // room for the game, once; later cleanings would only make it stutter
-                        if f.mode == Mode::Game { self.clean(true, false, None); }
+                        let m = f.mode;
                         self.focus = Some(f);
+                        if m == Mode::Game { self.make_room(); self.clean(true, false, None); }
+                        if m == Mode::Film { self.paint_film(); }
                         self.wear();
                         self.quiet();
                         self.island.say(a, b);
                     }
-                    None => { self.wear(); self.island.quiet(None); self.island.say(tr("Chưa tắt được thông báo", "Could not turn notifications off").into(), tr("Windows không cho đổi", "Windows did not allow it").into()) }
+                    None => { self.auto = None; self.wear(); self.island.quiet(None); self.island.say(tr("Chưa tắt được thông báo", "Could not turn notifications off").into(), tr("Windows không cho đổi", "Windows did not allow it").into()) }
                 }
                 Res::Tasks(t) => {
                     let (cpu, ram) = (self.bar.info.cpu as f32 / 100.0, sys::memory().0);
@@ -789,7 +802,94 @@ impl Lumen {
         }
         self.island.quiet(self.focus.as_ref().filter(|f| f.mode.timed()).map(|f| (f.left(), f.span)));
     }
-    fn end_focus(&mut self) { if let Some(f) = self.focus.take() { sys::spawn("job", move || { crate::sys::com(); f.stop(); }); } self.island.quiet(None); self.wear(); }
+    /// Colours for a film: the usual ones at once, better ones when the AI has had a look at the title.
+    fn paint_film(&mut self) {
+        if !self.cfg.color { return; }
+        let night = matches!(habit::part(alarm::now() % 86400 / 3600), 0 | 3);
+        if self.watched.is_none() { color::show(Some(color::usual(night))); }
+        let title = sys::title_of(self.front);
+        self.watched = Some((title.clone(), Instant::now()));
+        if !self.cfg.sense || title.trim().is_empty() { return; }
+        let (out, url, model) = (self.out.clone(), self.cfg.ai_url.clone(), self.cfg.ai_model.clone());
+        sys::spawn("ai", move || out.send(Res::Look(sense::look(&url, &model, &title, night))));
+    }
+    /// Asks the apps that a game does not need to close; whatever has something to save may still say so.
+    fn make_room(&mut self) {
+        if !self.cfg.tidy { return; }
+        let mut l = vec![];
+        for h in sys::app_windows() {
+            if h == self.front { continue; }
+            let Some(a) = self.app(h) else { continue };
+            let path = sys::proc_path(sys::pid_of(h)).unwrap_or_default();
+            if self.kinds.of(&a, &path) == Some(sense::Kind::Extra) && sense::may_close(&a, &self.cfg.ram_keep) { l.push((h, a)); }
+        }
+        for (h, _) in &l { unsafe { let _ = PostMessageW(Some(*h), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)); } }
+        if !l.is_empty() { self.closing = Some((l, 0)); }
+    }
+    /// What did close is remembered and comes back after the game.
+    fn count_closed(&mut self) {
+        let Some((_, n)) = &mut self.closing else { return };
+        *n += 1;
+        if *n < 4 { return; }
+        for (h, a) in self.closing.take().unwrap().0 {
+            if !unsafe { IsWindow(Some(h)).as_bool() && IsWindowVisible(h).as_bool() } && !self.closed.iter().any(|c| c.key == a.key) { self.closed.push(a); }
+        }
+        if !self.closed.is_empty() {
+            let names = self.closed.iter().map(|a| a.name.as_str()).take(3).collect::<Vec<_>>().join(", ");
+            self.island.say(say!("Đã đóng {} app cho nhẹ máy", "Closed {} apps to make room", self.closed.len()), say!("{}, thoát game sẽ mở lại", "{}, back after the game", names));
+        }
+    }
+    /// Once a second: recognises a game or a film in front and takes the mode for it, and gives it back.
+    fn sense(&mut self) {
+        self.count_closed();
+        if let Some(a) = &mut self.auto {
+            let there = match a.mode { Mode::Game => sys::proc_path(a.pid).is_some(), _ => self.full && sys::pid_of(self.front) == a.pid };
+            a.gone = if there { 0 } else { a.gone + 1 };
+            if a.gone > 4 { self.stop_mode(); }
+        }
+        if self.mode() == Some(Mode::Film) && self.cfg.sense && self.watched.as_ref().is_some_and(|w| w.1.elapsed().as_secs() > 45 && w.0 != sys::title_of(self.front)) { self.paint_film(); }
+        let h = self.front;
+        if h.is_invalid() || !sys::is_app_window(h) { return; }
+        let Some(a) = self.app(h) else { return };
+        let pid = sys::pid_of(h);
+        let path = sys::proc_path(pid).unwrap_or_default();
+        let kind = self.kinds.of(&a, &path);
+        if self.cfg.sense && self.tick.is_multiple_of(5) && ai::has_key() && self.sensing.is_none_or(|s| s.0.elapsed().as_secs() > s.1) { self.ask_kinds(); }
+        // someone who switched it off by hand does not want it back for the same program
+        if self.hush.is_some_and(|p| p != pid && (sys::proc_path(p).is_none() || !self.full)) { self.hush = None; }
+        let want = match kind {
+            Some(sense::Kind::Game) => Some(Mode::Game),
+            Some(sense::Kind::Film) if self.full => Some(Mode::Film),
+            _ if self.full && sense::browser(&a) && self.island.plays() => Some(Mode::Film),
+            _ => None,
+        };
+        let Some(m) = want.filter(|_| self.cfg.auto && self.focus.is_none() && self.auto.is_none() && self.hush != Some(pid)) else { self.seen_for = 0; return };
+        self.seen_for += 1;
+        if self.seen_for >= 3 { self.seen_for = 0; self.auto = Some(Auto { mode: m, pid, gone: 0 }); self.begin(m); }
+    }
+    fn ask_kinds(&mut self) {
+        let mut l: Vec<App> = vec![];
+        for h in sys::app_windows() {
+            let Some(a) = self.app(h) else { continue };
+            let path = sys::proc_path(sys::pid_of(h)).unwrap_or_default();
+            if self.kinds.of(&a, &path).is_none() && !l.iter().any(|x| x.key == a.key) { l.push(a); }
+        }
+        if l.is_empty() { return; }
+        l.truncate(40);
+        // until the answer comes
+        self.sensing = Some((Instant::now(), 300));
+        let (out, url, model) = (self.out.clone(), self.cfg.ai_url.clone(), self.cfg.ai_model.clone());
+        sys::spawn("ai", move || out.send(Res::Kinds(sense::sort(&url, &model, l))));
+    }
+    /// What a mode did beyond the quiet: colours go back, closed apps return.
+    fn put_back(&mut self) {
+        self.watched = None;
+        color::show(None);
+        self.closing = None;
+        let l = std::mem::take(&mut self.closed);
+        if !l.is_empty() { sys::spawn("job", move || { crate::sys::com(); for a in l { sys::open_low(&a.launch); std::thread::sleep(Duration::from_millis(700)); } }); }
+    }
+    fn end_focus(&mut self) { if self.auto.take().is_some_and(|a| a.gone == 0) { self.hush = Some(sys::pid_of(self.front)); } self.put_back(); if let Some(f) = self.focus.take() { sys::spawn("job", move || { crate::sys::com(); f.stop(); }); } self.island.quiet(None); self.wear(); }
     fn mode(&self) -> Option<Mode> { self.focus.as_ref().map(|f| f.mode) }
     /// Effects rest while something fills the screen, and in a game.
     fn plain(&self) -> bool { self.full || self.mode() == Some(Mode::Game) }
@@ -809,6 +909,11 @@ impl Lumen {
     /// The same button starts a mode and ends it; another one takes over.
     fn toggle_mode(&mut self, m: Mode) {
         if self.mode() == Some(m) { return self.stop_mode(); }
+        self.auto = None;
+        self.put_back();
+        self.begin(m);
+    }
+    fn begin(&mut self, m: Mode) {
         let before = self.focus.take().map(|f| f.before);
         let (out, n) = (self.out.clone(), if m == Mode::Study { self.cfg.study } else { self.cfg.focus });
         sys::spawn("job", move || { crate::sys::com(); out.send(Res::Focus(focus::Focus::start(m, n, before))); });
@@ -1521,6 +1626,7 @@ impl Lumen {
             if !it.wins.is_empty() { m.push((0, String::new(), false)); }
             m.push((1, tr("Mở cửa sổ mới", "New window").into(), false));
             m.push((2, tr("Giữ trên dock", "Keep in dock").into(), it.pinned));
+            m.push((5, tr("Đây là game", "This is a game").into(), self.kinds.of(&it.app, "") == Some(sense::Kind::Game)));
             if !it.wins.is_empty() { m.push((3, if it.wins.len() > 1 { tr("Đóng tất cả cửa sổ", "Close all windows").into() } else { tr("Đóng cửa sổ", "Close window").into() }, false)); }
         } else if i.is_some_and(|i| self.dock.items[i].kind == Kind::Trash) {
             m.push((1, tr("Mở thùng rác", "Open Recycle Bin").into(), false));
@@ -1541,6 +1647,7 @@ impl Lumen {
             3 => for h in wins { self.close_softly(HWND(h as _)); },
             // Windows shows its own confirmation
             4 => unsafe { let _ = SHEmptyRecycleBinW(None, None, 0); },
+            5 => if let Some(i) = i { let a = self.dock.items[i].app.clone(); let game = self.kinds.of(&a, "") == Some(sense::Kind::Game); self.kinds.set(&a, if game { sense::Kind::Other } else { sense::Kind::Game }); },
             n if n >= 100 => if let Some(&h) = wins.get(n - 100) { sys::activate(HWND(h as _)); },
             n => self.setting(n),
         }
@@ -1927,6 +2034,9 @@ impl Lumen {
     }
 }
 
+/// A mode that came by itself, for which program, and for how many seconds that has been away.
+struct Auto { mode: Mode, pid: u32, gone: u8 }
+
 /// Asks every window of a program to close, politely: the app may still offer to save. False if it has none.
 fn ask_close(exe: &str) -> bool {
     let w: Vec<HWND> = sys::app_windows().into_iter().filter(|&h| sys::proc_path(sys::pid_of(h)).is_some_and(|p| sys::file_name(&p) == exe)).collect();
@@ -2019,7 +2129,7 @@ fn run() -> Result<()> {
         if l.quit == Some(true) {
             // the screen changed: start afresh at the new size
             if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).arg("--again").spawn(); }
-        } else { sys::restore_taskbar(); if let Some(f) = &l.focus { f.stop(); } }
+        } else { color::undo(); sys::restore_taskbar(); if let Some(f) = &l.focus { f.stop(); } }
         // skip teardown of the composition tree; the process ends here
         std::process::exit(0);
     }
@@ -2042,7 +2152,7 @@ fn watch(pid: u32) {
             if booting { std::thread::sleep(Duration::from_secs(3)); }
             if let Ok(e) = std::env::current_exe() { let _ = std::process::Command::new(e).spawn(); }
         // nobody is left to end the quiet time
-        } else { focus::undo(); }
+        } else { focus::undo(); color::undo(); }
     }
 }
 

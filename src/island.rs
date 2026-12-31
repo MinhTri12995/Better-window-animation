@@ -135,6 +135,7 @@ impl Island {
     fn peek(&mut self) { self.mode = Mode::Peek; self.until = Some(Instant::now() + Duration::from_millis(2800)); self.dirty = true; }
     pub fn renew(&mut self) { self.dirty = true; }
 
+    pub fn plays(&self) -> bool { self.song.as_ref().is_some_and(|s| s.playing) }
     fn tune(&self) -> bool { self.song.is_some() && (self.mode == Mode::Open || self.paused.is_none_or(|t| t.elapsed() < Duration::from_secs(8))) }
     /// Whether it wants to be looked at again soon although nothing moves.
     pub fn waits(&self) -> bool { self.until.is_some() }

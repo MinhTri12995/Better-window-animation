@@ -14,9 +14,9 @@ const ROW: f32 = 54.0;
 const BLUE: Rgba = [0.20, 0.52, 1.0, 1.0];
 const GREEN: Rgba = [0.2, 0.78, 0.4, 1.0];
 const TRACK: f32 = 130.0;
-pub fn pages() -> [(&'static str, &'static str, Rgba); 8] { [("Dock", "\u{E90E}", [0.24, 0.55, 1.0, 1.0]), (tr("Thanh menu", "Menu bar"), "\u{E700}", [0.40, 0.44, 0.52, 1.0]), (tr("Hiệu ứng", "Effects"), "\u{E945}", [0.72, 0.38, 0.95, 1.0]),
-    (tr("Bộ nhớ", "Memory"), "\u{E950}", [0.18, 0.70, 0.46, 1.0]), ("Clipboard", "\u{F0E3}", [0.95, 0.60, 0.18, 1.0]), (tr("Báo thức", "Alarm"), "\u{EA8F}", [0.95, 0.36, 0.34, 1.0]), (tr("Sắp xếp app", "Sorting apps"), "\u{E8CB}", [0.16, 0.66, 0.80, 1.0]), (tr("Chung", "General"), "\u{E713}", [0.45, 0.47, 0.52, 1.0])] }
-const COUNT: usize = 8;
+pub fn pages() -> [(&'static str, &'static str, Rgba); 9] { [("Dock", "\u{E90E}", [0.24, 0.55, 1.0, 1.0]), (tr("Thanh menu", "Menu bar"), "\u{E700}", [0.40, 0.44, 0.52, 1.0]), (tr("Hiệu ứng", "Effects"), "\u{E945}", [0.72, 0.38, 0.95, 1.0]),
+    (tr("Bộ nhớ", "Memory"), "\u{E950}", [0.18, 0.70, 0.46, 1.0]), ("Clipboard", "\u{F0E3}", [0.95, 0.60, 0.18, 1.0]), (tr("Báo thức", "Alarm"), "\u{EA8F}", [0.95, 0.36, 0.34, 1.0]), (tr("Sắp xếp app", "Sorting apps"), "\u{E8CB}", [0.16, 0.66, 0.80, 1.0]), (tr("Chế độ", "Modes"), "\u{E8B2}", [0.90, 0.30, 0.36, 1.0]), (tr("Chung", "General"), "\u{E713}", [0.45, 0.47, 0.52, 1.0])] }
+const COUNT: usize = 9;
 pub const RINGS: [&str; 5] = ["Alarm01", "Alarm02", "Alarm03", "Alarm05", "Alarm08"];
 pub const KEEPS: [u32; 4] = [50, 100, 200, 400];
 pub const SNOOZE: [u32; 4] = [5, 10, 15, 30];
@@ -24,7 +24,7 @@ pub const FOCUS: [u32; 4] = [15, 30, 45, 60];
 const STUDY: [u32; 2] = [25, 50];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Study, Start, Lang, Tray, File, Reset, Quit }
+pub enum Key { Icon, Zoom, Magnify, Hide, Wait, Bar(u8), Genie, Pace, Auto, Limit, Pause, Lean, Forget, WinV, Pics, Keep, Wipe, Sound, Ring, Snooze, Bells, Order, Habits, Secret, Ai, Unlearn, Bye, Island, Focus, Study, Switching, Sense, Tidy, Color, Start, Lang, Tray, File, Reset, Quit }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Ctl { Switch(bool), Slide { v: f32, lo: f32, hi: f32, step: f32, show: String }, Pick(usize, Vec<String>), Button(&'static str) }
 pub struct Row { pub key: Key, pub name: &'static str, pub about: String, pub ctl: Ctl }
@@ -55,14 +55,18 @@ pub fn rows(page: usize, c: &Config, start: bool) -> Vec<Row> {
             r(Key::Keep, tr("Số mục giữ lại", "Items to keep"), tr("Mục đã ghim không tính", "Pinned ones do not count"), pick(KEEPS.iter().position(|k| *k == c.clip_keep), &["50", "100", "200", "400"])),
             r(Key::Wipe, tr("Xoá lịch sử", "Clear history"), tr("Mục đã ghim vẫn còn", "Pinned items stay"), Ctl::Button(tr("Xoá", "Clear")))],
         5 => vec![r(Key::Sound, tr("Âm thanh", "Sound"), tr("Tắt thì chỉ hiện thông báo", "Off shows the banner only"), Ctl::Switch(c.sound)), r(Key::Ring, tr("Chuông báo thức", "Alarm sound"), tr("Bấm để nghe thử", "Click to listen"), pick(Some(c.ring as usize), &["1", "2", "3", "4", "5"])),
-            r(Key::Focus, tr("Tập trung trong", "Focus for"), tr("Phút, Windows không hiện thông báo", "Minutes without notifications of Windows"), pick(FOCUS.iter().position(|k| *k == c.focus), &["15", "30", "45", "60"])),
-            r(Key::Study, tr("Một hiệp học", "One round of study"), tr("Phút học và phút nghỉ", "Minutes of study and of rest"), pick(STUDY.iter().position(|k| *k == c.study), &["25 + 5", "50 + 10"])),
             r(Key::Snooze, tr("Nhắc lại sau", "Snooze for"), tr("Phút, khi bấm Nhắc lại", "Minutes, when you press Snooze"), pick(SNOOZE.iter().position(|k| *k == c.snooze), &["5", "10", "15", "30"])), r(Key::Bells, tr("Báo thức của bạn", "Your alarms"), tr("Thêm, sửa, tắt bớt", "Add, change, turn off"), Ctl::Button(tr("Mở", "Open")))],
         6 => vec![r(Key::Order, tr("Thứ tự trong màn hình app", "Order in Launchpad"), tr("Đổi được ngay cạnh ô tìm app", "Also beside its search field"), pick(Some(c.order as usize), &[tr("Dùng", "Use"), tr("Nhóm", "Group"), "A-Z"])),
             r(Key::Habits, tr("Ghi nhận app hay dùng", "Learn which apps you use"), tr("Đếm và lưu ngay trên máy này", "Counted and kept on this PC"), Ctl::Switch(c.habits)),
             r(Key::Secret, tr("Key xKiro", "xKiro key"), if has_key() { tr("Đã lưu, chỉ mở được trên máy này", "Saved, only this PC can open it") } else { tr("Chép key rồi bấm Dán", "Copy your key, then press Paste") }, Ctl::Button(if has_key() { tr("Xoá", "Remove") } else { tr("Dán", "Paste") })),
             r(Key::Ai, tr("Nhờ AI chia nhóm", "Let the AI make groups"), &crate::ai::line(), Ctl::Button(tr("Phân tích", "Sort"))),
             r(Key::Unlearn, tr("Xoá số liệu đã ghi", "Forget what was learned"), tr("Cả số lần dùng lẫn các nhóm", "The counts and the groups"), Ctl::Button(tr("Xoá", "Clear")))],
+        7 => vec![r(Key::Switching, tr("Tự bật chế độ", "Switch modes by itself"), tr("Khi mở game hoặc xem phim toàn màn hình", "When a game opens or a film fills the screen"), Ctl::Switch(c.auto)),
+            r(Key::Sense, tr("Nhờ AI nhận diện", "Let the AI recognise"), tr("Gửi tên app và tên phim cho xKiro", "Sends names of apps and films to xKiro"), Ctl::Switch(c.sense)),
+            r(Key::Tidy, tr("Đóng app thừa khi chơi game", "Close extras for a game"), tr("Thoát game thì mở lại", "They open again afterwards"), Ctl::Switch(c.tidy)),
+            r(Key::Color, tr("Màu điện ảnh khi xem phim", "Cinema colours for films"), tr("Hết phim thì trả lại màu cũ", "The old colours return afterwards"), Ctl::Switch(c.color)),
+            r(Key::Focus, tr("Tập trung trong", "Focus for"), tr("Phút, Windows không hiện thông báo", "Minutes without notifications of Windows"), pick(FOCUS.iter().position(|k| *k == c.focus), &["15", "30", "45", "60"])),
+            r(Key::Study, tr("Một hiệp học", "One round of study"), tr("Phút học và phút nghỉ", "Minutes of study and of rest"), pick(STUDY.iter().position(|k| *k == c.study), &["25 + 5", "50 + 10"]))],
         _ => vec![r(Key::Start, tr("Chạy cùng Windows", "Start with Windows"), tr("Lumen tự mở khi bật máy", "Lumen opens when the PC starts"), Ctl::Switch(start)),
             r(Key::Lang, tr("Ngôn ngữ", "Language"), tr("Đổi ngay, không cần mở lại", "Changes at once"), pick(Some(match c.lang.as_str() { "vi" => 0, "en" => 1, _ => crate::lang::en() as usize }), &["Việt", "English"])), // vi
             r(Key::Tray, tr("Khay của Windows", "Windows tray"), tr("Hiện taskbar gốc trong chốc lát", "Shows the original taskbar for a moment"), Ctl::Button(tr("Hiện", "Show"))),
@@ -78,7 +82,7 @@ pub fn set(c: &mut Config, k: Key, v: f32) -> bool {
         Key::Bar(m) => if b { c.bar |= m } else { c.bar &= !m },
         Key::Genie => c.genie = b, Key::Pace => c.pace = v as u8, Key::Auto => c.ram_auto = b, Key::Limit => c.ram_threshold = v as u32, Key::Pause => c.ram_cooldown_s = v as u64 * 60, Key::Lean => c.lean = b,
         Key::Forget => c.ram_keep.clear(), Key::WinV => c.win_v = b, Key::Pics => c.clip_pics = b, Key::Keep => c.clip_keep = KEEPS[(v as usize).min(3)],
-        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Study => c.study = STUDY[(v as usize).min(1)], Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
+        Key::Order => c.order = (v as u8).min(2), Key::Habits => c.habits = b, Key::Bye => c.bye = b, Key::Island => c.island = b, Key::Switching => c.auto = b, Key::Sense => c.sense = b, Key::Tidy => c.tidy = b, Key::Color => c.color = b, Key::Study => c.study = STUDY[(v as usize).min(1)], Key::Focus => c.focus = FOCUS[(v as usize).min(3)],
         Key::Sound => c.sound = b, Key::Ring => c.ring = v as u8, Key::Snooze => c.snooze = SNOOZE[(v as usize).min(3)],
         Key::Lang => c.lang = if b { "en" } else { "vi" }.into(),
         Key::Reset => *c = Config { ai_url: c.ai_url.clone(), ai_model: c.ai_model.clone(), lang: c.lang.clone(), pins: c.pins.clone(), ..Config::default() },
