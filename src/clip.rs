@@ -1,5 +1,5 @@
 //! What was copied lately. Kept only on this PC, encrypted for the user's own account.
-//! Programs such as password managers mark a copy as private; those never get in.
+//! Programs such as password managers mark a copy as private; those never get in, nor does anything from an app for money or security.
 use crate::{lang::tr, say};
 use crate::{config, gfx::Image, shot, sys};
 use std::{collections::{hash_map::DefaultHasher, HashSet}, fs, hash::{Hash, Hasher}, path::PathBuf, sync::{atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed}, mpsc::Receiver, Arc}, time::Duration};
@@ -212,7 +212,7 @@ fn grab(h: HWND, f: &IWICImagingFactory, id: u64) -> Option<Clip> {
     let mut png = None;
     let body = {
         let _o = Open::new(h)?;
-        if has(format(w!("LumenClip"))) || private() { return None; }
+        if has(format(w!("LumenClip"))) || private() || unsafe { GetClipboardOwner() }.is_ok_and(crate::guard::owner) { return None; }
         if has(DROP) {
             let d = HDROP(unsafe { GetClipboardData(DROP).ok()?.0 });
             let n = unsafe { DragQueryFileW(d, u32::MAX, None) };

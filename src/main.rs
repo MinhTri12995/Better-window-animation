@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 //! Lumen: dock, menu bar, Launchpad, genie and automatic memory cleaning for Windows 11.
 use crate::{focus::Mode, lang::tr};
-mod bar; mod calendar; mod ai; mod alarm; mod ask; mod bells; mod bye; mod card; mod clip; mod clips; mod color; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod habit; mod help; mod install; mod island; mod lang; mod menu; mod modes; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod sense; mod shot; mod startup; mod sys; mod tasks; mod times; mod view;
+mod bar; mod calendar; mod ai; mod alarm; mod ask; mod bells; mod bye; mod card; mod clip; mod clips; mod color; mod config; mod control; mod device; mod dock; mod fan; mod flight; mod focus; mod genie; mod gfx; mod guard; mod habit; mod help; mod install; mod island; mod lang; mod menu; mod modes; mod motion; mod music; mod net; mod pad; mod panel; mod prefs; mod ram; mod rows; mod sense; mod shot; mod startup; mod sys; mod tasks; mod times; mod view;
 
 use bar::{Bar, Hit};
 use config::{Config, Show};
@@ -526,7 +526,7 @@ impl Lumen {
                             self.groups = g;
                             self.cfg.order = 1;
                             self.cfg.save();
-                            if let Some(p) = &mut self.pad { p.order(&self.g, 1); p.groups(&self.g, self.groups.clone()); }
+                            if let Some(p) = &mut self.pad { p.order(&self.g, 1); p.groups(&self.g, self.groups.clone().shield(&self.list)); }
                         }
                         Err(e) => ai::tell(e),
                     }
@@ -892,7 +892,7 @@ impl Lumen {
         if self.watched.is_none() { color::show(Some(color::usual(night))); }
         let title = sys::title_of(self.front);
         self.watched = Some((title.clone(), Instant::now()));
-        if !self.cfg.sense || title.trim().is_empty() { return; }
+        if !self.cfg.sense || title.trim().is_empty() || guard::window(self.front) { return; }
         let (out, url, model) = (self.out.clone(), self.cfg.ai_url.clone(), self.cfg.ai_model.clone());
         sys::spawn("ai", move || out.send(Res::Look(sense::look(&url, &model, &title, night))));
     }
@@ -1456,7 +1456,7 @@ impl Lumen {
         self.snip = None;
         let s = self.g.s;
         let Ok(h) = window(w!("Launchpad"), TOOL, 0, 0, self.sw, self.sh) else { return };
-        match Pad::new(&self.g, h, self.sw as f32 / s, self.sh as f32 / s, &self.list, &self.imgs, pad::Plan { order: self.cfg.order, ranks: self.habits.ranks(&self.list), groups: self.groups.clone() }, self.cfg.helper.then(clip::has_picture)) {
+        match Pad::new(&self.g, h, self.sw as f32 / s, self.sh as f32 / s, &self.list, &self.imgs, pad::Plan { order: self.cfg.order, ranks: self.habits.ranks(&self.list), groups: self.groups.clone().shield(&self.list) }, self.cfg.helper.then(clip::has_picture)) {
             Ok(p) => {
                 self.pad = Some(p);
                 HURRY.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1816,6 +1816,7 @@ impl Lumen {
             m.push((1, tr("Mở cửa sổ mới", "New window").into(), false));
             m.push((2, tr("Giữ trên dock", "Keep in dock").into(), it.pinned));
             m.push((5, tr("Đây là game", "This is a game").into(), self.kinds.of(&it.app, "") == Some(sense::Kind::Game)));
+            m.push((6, tr("App tài chính, bảo mật", "Money or security app").into(), guard::is(&it.app)));
             if !it.wins.is_empty() { m.push((3, if it.wins.len() > 1 { tr("Đóng tất cả cửa sổ", "Close all windows").into() } else { tr("Đóng cửa sổ", "Close window").into() }, false)); }
         } else if i.is_some_and(|i| self.dock.items[i].kind == Kind::Trash) {
             m.push((1, tr("Mở thùng rác", "Open Recycle Bin").into(), false));
@@ -1837,6 +1838,7 @@ impl Lumen {
             // Windows shows its own confirmation
             4 => unsafe { let _ = SHEmptyRecycleBinW(None, None, 0); },
             5 => if let Some(i) = i { let a = self.dock.items[i].app.clone(); let game = self.kinds.of(&a, "") == Some(sense::Kind::Game); self.kinds.set(&a, if game { sense::Kind::Other } else { sense::Kind::Game }); },
+            6 => if let Some(i) = i { let a = self.dock.items[i].app.clone(); self.kinds.set(&a, if guard::is(&a) { sense::Kind::Plain } else { sense::Kind::Safe }); },
             n if n >= 100 => if let Some(&h) = wins.get(n - 100) { sys::activate(HWND(h as _)); },
             n => self.setting(n),
         }

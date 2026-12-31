@@ -122,6 +122,15 @@ impl Groups {
     pub fn load() -> Groups { std::fs::read_to_string(file()).map(|t| Groups::parse(&t)).unwrap_or_default() }
     pub fn forget() { let _ = std::fs::remove_file(file()); }
     pub fn save(&self) { let _ = std::fs::write(file(), self.to_text()); }
+    /// With the apps for money and security in a group of their own, whatever the AI once made of them.
+    pub fn shield(mut self, apps: &[App]) -> Groups {
+        if self.names.is_empty() { return self; }
+        let l: Vec<&App> = apps.iter().filter(|a| crate::guard::is(a)).collect();
+        if l.is_empty() { return self; }
+        self.names.push(tr("Tài chính, bảo mật", "Money and security").into());
+        for a in l { self.of.insert(a.key.clone(), self.names.len() - 1); }
+        self
+    }
     fn to_text(&self) -> String {
         let mut o = format!("note={}\n", self.note);
         for (n, g) in self.names.iter().enumerate() {
@@ -211,7 +220,9 @@ pub fn answer(body: &str, apps: &[App]) -> Option<Groups> {
 
 /// Asks once; the error is a sentence for the person.
 pub fn sort(url: &str, model: &str, apps: &[App], h: &Habits) -> Result<Groups, String> {
-    each(url, model, false, 120, |m| question(m, apps, h), |b| answer(b, apps))
+    // apps for money and security stay out; they get a group of their own here
+    let apps: Vec<App> = apps.iter().filter(|a| !crate::guard::is(a)).cloned().collect();
+    each(url, model, false, 120, |m| question(m, &apps, h), |b| answer(b, &apps))
 }
 /// One question with JSON for an answer.
 pub fn talk(url: &str, model: &str, ask: &str, l: &str) -> Result<J, String> { each(url, model, false, 120, |m| request(m, ask, l), inner) }

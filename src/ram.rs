@@ -150,7 +150,7 @@ pub fn end(name: &str) -> usize {
 
 /// Which programs may be trimmed. `busy` is CPU time in 100 ns used during the sample.
 pub fn may_trim(name: &str, ws: u64, busy: u64, front: &str, used_ago: Option<Duration>, auto: bool) -> bool {
-    if KEEP.contains(&name) || name == front || ws < MIN_WS { return false; }
+    if KEEP.contains(&name) || crate::guard::program(name) || name == front || ws < MIN_WS { return false; }
     if busy > 150_000 { return false; } // more than 15 ms in a second: it plays, records, downloads or computes
     !(auto && used_ago.is_some_and(|d| d < RECENT))
 }

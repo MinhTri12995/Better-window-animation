@@ -94,7 +94,7 @@ pub fn exe_of(cmd: &str) -> String {
     match c.to_ascii_lowercase().find(".exe") { Some(i) => c[..i + 4].into(), None => c.into() }
 }
 
-pub fn needed(what: &str) -> bool { let w = what.to_lowercase(); NEEDED.iter().any(|n| w.contains(n)) }
+pub fn needed(what: &str) -> bool { let w = what.to_lowercase(); NEEDED.iter().any(|n| w.contains(n)) || crate::guard::named(what).is_some() }
 
 /// `apps` is the Start menu list; it gives store apps their names.
 pub fn list(apps: &[App], use_: &Usage) -> Vec<Entry> {

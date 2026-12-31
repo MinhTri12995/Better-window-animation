@@ -1,7 +1,7 @@
 //! Pictures of windows, taken while they can still be seen and shown when they come back.
 //! A program that was hidden needs a while to draw itself again, a fifth of a second or far more after a long time;
 //! until then Windows shows an empty grey pane. The picture stands in for it. Pictures live in memory only and are never written anywhere.
-use crate::{gfx::Image, sys};
+use crate::{gfx::Image, guard, sys};
 use std::{collections::HashMap, sync::mpsc::*, time::{Duration, Instant}};
 use windows::Win32::{Foundation::*, Graphics::{Gdi::*, Imaging::*}, Storage::Xps::*, System::Com::{StructuredStorage::CreateStreamOnHGlobal, *}, UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::*}};
 
@@ -150,7 +150,7 @@ pub fn run(rx: Receiver<Ask>) {
                 if let Some(i) = i { keep(&f, &mut all, h, &i); }
             }
             Ask::Now(h, to) => to(capture(HWND(h as _))),
-            Ask::Refresh(h) => if all.get(&h).is_none_or(|s| s.at.elapsed() > Duration::from_secs(60)) { if let Some(i) = capture(HWND(h as _)) { keep(&f, &mut all, h, &i); } },
+            Ask::Refresh(h) => if guard::window(HWND(h as _)) { all.remove(&h); } else if all.get(&h).is_none_or(|s| s.at.elapsed() > Duration::from_secs(60)) { if let Some(i) = capture(HWND(h as _)) { keep(&f, &mut all, h, &i); } },
             Ask::Load(h, to) => {
                 let blank = unsafe { IsIconic(HWND(h as _)).as_bool() } || all.contains_key(&h) && capture(HWND(h as _)).is_some_and(|i| variety(&grid(&i)) < 4);
                 to(if blank { all.get(&h).and_then(|s| unpack(&f, &s.jpg)) } else { None })
@@ -190,6 +190,7 @@ fn note(h: isize, t: Instant) {
 }
 
 fn keep(f: &IWICImagingFactory, all: &mut HashMap<isize, Shot>, h: isize, i: &Image) {
+    if guard::window(HWND(h as _)) { all.remove(&h); return; }
     let g = grid(i);
     // an empty pane: a covered browser drops its content. That is what the picture is meant to hide
     if variety(&g) < 4 { return; }

@@ -39,6 +39,8 @@ Lumen yêu cầu các app nền đang rảnh trả lại phần bộ nhớ chún
 
 Việc tắt tự chạy dùng đúng công tắc của Task Manager, bật lại lúc nào cũng được. Bộ gõ, VPN, bảo mật, driver, đồng bộ và trình cập nhật không bao giờ bị tự tắt. Mọi dữ liệu nằm lại trên máy.
 
+**App tài chính và bảo mật.** Lumen nhận ra ngân hàng, ví, chứng khoán, diệt virus, VPN, quản lý mật khẩu và mã xác thực theo tên, ngay trên máy. Lumen không tự đóng, không dọn RAM của chúng, không giữ hình cửa sổ, không ghi những gì sao chép từ chúng vào lịch sử clipboard và không gửi tên chúng cho AI. Tab ngân hàng trong trình duyệt cũng không bị giữ hình nếu tiêu đề cho biết. App nào Lumen nhận sai hoặc bỏ sót thì bấm chuột phải trên dock, chọn *App tài chính, bảo mật*. Một app lạ mà Lumen chưa nhận ra vẫn có thể bị gửi tên một lần khi hỏi AI.
+
 **Nhóm AI (mặc định tắt).** Lumen không gửi gì ra ngoài cho tới khi bạn tự dán key [xKiro](https://docs.xkiro.com) trong Cài đặt, mục Sắp xếp app, rồi bấm Phân tích. Mỗi lần bấm, Lumen gửi một lần tên các app và số lần dùng theo buổi. Không gửi tiêu đề cửa sổ, tệp hay thông tin về bạn. Key được mã hoá theo tài khoản Windows và chỉ gửi tới đúng địa chỉ đó. `ai_url` và `ai_model` trong file cài đặt nhận mọi dịch vụ https tương thích OpenAI.
 
 **AI cho chế độ (mặc định tắt, dùng chung key).** Khi bật *Nhờ AI nhận diện* trong Cài đặt, mục Chế độ, Lumen gửi tên app và tên file của những app đang mở mà nó chưa biết, mỗi app một lần, để biết đâu là game và app nào đóng được. Khi bắt đầu xem phim, Lumen gửi tiêu đề của đúng cửa sổ đó để chọn màu hợp với phim. Xem trong trình duyệt thì đó là tiêu đề của tab. Tắt đi thì Lumen chỉ dùng danh sách có sẵn.
