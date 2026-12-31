@@ -55,6 +55,7 @@ fn base64(d: &[u8]) -> String {
 
 /// Takes the answer apart. One that is not JSON, or broken off in the middle, is still an answer to read.
 fn judge(t: &str, apps: &[App]) -> Option<Reply> {
+    if notice(t) { return None; }
     let Some(j) = ai::dig(t) else {
         let t = match t.split_once("\"answer\"") { Some((_, r)) => cut(r)?, None if t.trim_start().starts_with(['{', '[', '`', '<']) => return None, None => t.into() };
         let text = tidy(&t);
@@ -79,8 +80,11 @@ fn cut(r: &str) -> Option<String> {
     (o.trim().chars().count() > 3).then_some(o)
 }
 
+/// Some models pass on a notice of the search tool instead of an answer; then another one is asked.
+fn notice(t: &str) -> bool { t.trim_start().to_lowercase().starts_with("[web search") }
+
 fn found(body: &str) -> Option<Reply> {
-    let text = tidy(&ai::words(body)?);
+    let text = Some(ai::words(body)?).filter(|t| !notice(t)).map(|t| tidy(&t))?;
     if text.is_empty() || text.starts_with('{') { return None; }
     let w = ai::read(body.trim()).and_then(|j| j.get("web_search").cloned());
     let live = w.as_ref().and_then(|w| w.get("status")).and_then(J::str) == Some("ok");
@@ -159,6 +163,7 @@ mod tests {
         assert_eq!((r.text.as_str(), r.live, r.pages.len(), r.pages[0].0.as_str(), searches(b)), ("30 độ.", true, 1, "a.vn", 2)); // vi
         let b = r#"{"choices":[{"message":{"content":"no idea"}}],"web_search":{"status":"quota_exhausted","results":[]}}"#;
         assert!(found(b).unwrap().look && searches(b) == 0);
+        assert!(found(r#"{"choices":[{"message":{"content":"[Web search limit reached for this turn]"}}]}"#).is_none() && judge("[Web search limit reached", &apps()).is_none());
         assert_eq!(recent("100\n90000\nx\n999999", 90100), [90000]);
     }
     #[test]
